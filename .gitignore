@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.*
+.firebase/
+.firebaserc
+*.log
+*.xlsx
+*.xls
+*.csv
+*.pdf
+*private*.json
+*serviceAccount*.json
+*firebase-adminsdk*.json
