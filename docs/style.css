@@ -38,3 +38,11 @@ dialog::backdrop{background:#11233c75;backdrop-filter:blur(3px)}
 #tm-count{margin-right:auto;align-self:center;color:#53657c}
 #toast{border-radius:12px;box-shadow:0 8px 24px #11233c33;border-left:4px solid #ed2530}
 @media(max-width:680px){.tm-issue{grid-template-columns:1fr auto}.tm-issue div{grid-column:1/-1}.tm-list{max-height:43dvh}#modal:has(.tm-review) .dialogfooter{flex-wrap:wrap}}
+.admin-form,.access-import{display:grid;gap:12px}
+.admin-form :is(input,textarea){display:block;width:100%;margin-top:5px}
+.admin-form textarea{min-height:125px}
+#admin-error,.access-error{color:#be1623}
+#modal:has(.access-import){max-width:930px}
+#access-preview{max-height:43vh;overflow:auto;overflow-wrap:anywhere}
+#access-preview .tablewrap{margin-top:12px}
+#modal:has(.admin-form) small,.access-import p{font-size:14px}

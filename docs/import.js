@@ -1,4 +1,4 @@
-async function readTemplate(file){
+async function readTemplate(file,access=false){
  if(file.size>15000000)throw Error('File exceeds 15 MB.')
  const buf=await file.arrayBuffer(),v=new DataView(buf),u=i=>v.getUint16(i,true),n=i=>v.getUint32(i,true),decode=b=>new TextDecoder().decode(b)
  let end=buf.byteLength-22
@@ -29,8 +29,8 @@ async function readTemplate(file){
   return doc
  }
  const tags=(el,t)=>[...el.getElementsByTagNameNS('*',t)],attr=(el,k)=>el.getAttribute(k)
- const tabs=tags(await xml('xl/workbook.xml'),'sheet').filter(s=>/^02_Template_\d+$/i.test(attr(s,'name')))
- if(tabs.length!==1)throw Error('Expected one 02_Template_<CC> sheet.')
+ const tabs=tags(await xml('xl/workbook.xml'),'sheet').filter(s=>access?attr(s,'name')==='Users':/^02_Template_\d+$/i.test(attr(s,'name')))
+ if(tabs.length!==1)throw Error(access?'Expected one Users sheet.':'Expected one 02_Template_<CC> sheet.')
  const id=[...tabs[0].attributes].find(a=>a.localName==='id').value
  const rel=tags(await xml('xl/_rels/workbook.xml.rels'),'Relationship').find(r=>attr(r,'Id')===id)
  const sheet=await xml(new URL(attr(rel,'Target'),'https://local.invalid/xl/workbook.xml').pathname.slice(1))
@@ -39,10 +39,12 @@ async function readTemplate(file){
  const rows=[]
  for(const cell of tags(sheet,'c')){
   const [,letters,r]=/^([A-Z]+)(\d+)$/.exec(attr(cell,'r')),col=[...letters].reduce((a,c)=>26*a+c.charCodeAt(0)-64,0)-1
+  if(access&&tags(cell,'f').length)throw Error('Row '+r+' contains a formula. Paste values only.')
   const type=attr(cell,'t'),val=tags(cell,'v')[0]?.textContent||''
   if(+r>20000||col>1000)throw Error('Worksheet exceeds template bounds.')
   ;(rows[r-1]??=[])[col]=type==='s'?strings[+val]:type==='inlineStr'?string(cell):val
  }
+ if(access)return rows
  return parseTraining(rows,attr(tabs[0],'name').split('_').pop())
 }
 const cleanCell=x=>String(x??'').trim().replace(/\s+/g,' ')

@@ -56,10 +56,26 @@ function sparkApi(f,db,auth){
   if(op==='load')return read(email,who.uid)
   const event=f.doc(f.collection(db,'tmEvents'))
   return f.runTransaction(db,async tx=>{
-   if(['users','basics','initialize'].includes(op)){
+   if(['center','bulk','users','basics','initialize'].includes(op)){
     const prev=(await tx.get(config)).data()||{version:0,revision:0,basics:'[]'}
     fresh(prev.version,version)
-    if(op==='initialize'){
+    if(op==='center'){
+     const r=centerRef(code),current=(await tx.get(r)).data()
+     const name=payload.name.trim()
+     check(/^\d{3,6}$/.test(code)&&name&&name.length<=120,'Check code and name.')
+     if(payload.create){
+      check(!current,'Cost Center already exists.')
+      const positions=payload.titles.map((title,i)=>({id:code+'-'+i,title,active:true}))
+      tx.set(r,{name,positions:pack(positions),courses:'[]',imports:'null',contacts:{},stage:'Draft',version:0,round:0,reason:'',signatures:{},revision:0,basics:'[]',event:event.id})
+     }else{
+      check(current?.stage==='Draft','Only draft centers can be renamed.')
+      fresh(current.version,payload.version)
+      tx.update(r,{name,version:current.version+1,event:event.id})
+     }
+     tx.set(event,{at:f.serverTimestamp(),actor:email,code,version:current?current.version+1:0,before:current?.name||'New center',after:name})
+     tx.update(config,{version:version+1})
+     return version+1
+    }else if(op==='initialize'){
      check(!prev.initialized&&payload.length>0&&payload.length<=200,'Check registry or refresh.')
      for(const c of payload){
       check(/^\d{3,6}$/.test(c.code)&&c.positions.length,'Invalid registry.')
@@ -67,7 +83,12 @@ function sparkApi(f,db,auth){
       tx.set(centerRef(c.code),{name:c.name,positions:pack(positions),courses:'[]',imports:'null',contacts:{},stage:'Draft',version:0,round:0,reason:'',signatures:{},revision:0,basics:'[]',event:''})
      }
      prev.initialized=true
-    }else if(op==='users'){
+    }else if(op==='users'||op==='bulk'){
+     if(op==='bulk'){
+      check(payload.length&&payload.length<=400,'Import up to 400 changes at a time.')
+      const previous=await Promise.all(payload.map(u=>tx.get(ref('tmUsers',u.email))))
+      check(payload.every((u,i)=>u.email!==email&&u.role!=='Super Admin'&&previous[i].data()?.role!=='Super Admin'),'Manage Super Admins individually.')
+     }
      for(const u of payload){
       if(u.email===email)continue
       check(validContactEmail(u.email)&&(u.role==='Super Admin'?u.centers.length===1&&u.centers[0]==='*':u.centers.length>0&&u.centers.every(c=>/^\d{3,6}$/.test(c))&&u.permissions.includes('View Training Need')),'Check email, permissions and centers.')
@@ -75,7 +96,7 @@ function sparkApi(f,db,auth){
      }
     }else{prev.basics=pack(payload);prev.revision++}
     tx.set(config,{...prev,version:version+1})
-    tx.set(event,{at:f.serverTimestamp(),actor:email,code:'system',version:version+1,before:'Settings',after:op})
+    tx.set(event,{at:f.serverTimestamp(),actor:email,code:'system',version:version+1,before:'Settings',after:op==='bulk'?'Import '+payload.length+' users':op})
     return version+1
    }
    const r=centerRef(code),d=(await tx.get(r)).data()

@@ -53,7 +53,8 @@ service cloud.firestore {
   }
   function draft(id,d,n,fields){
    return d.stage=='Draft' && n.stage=='Draft'
-    && fields.hasOnly(['positions','courses','contacts','imports','version','event'])
+    && (!fields.hasAny(['name']) || (superAdmin() && n.name is string && n.name.size()>0 && n.name.size()<=120))
+    && fields.hasOnly(['name','positions','courses','contacts','imports','version','event'])
     && (!fields.hasAny(['positions']) || can(id,'Manage positions'))
     && (!fields.hasAny(['contacts','courses']) || can(id,'Edit draft'))
     && (!fields.hasAny(['imports']) || superAdmin() || (can(id,'Edit draft') && get(member()).data.role=='Department Admin'))

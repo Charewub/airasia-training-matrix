@@ -11,6 +11,10 @@ function install(data){
  records=Object.fromEntries(data.centers.map(d=>[d.center.code,d]))
  settingsVersion=data.version;centralVersion=data.revision;savedInk=data.ink
  user=data.user;OWNER=user.email
+ const destination=new URLSearchParams(location.search).get('admin')
+ if(user.role==='Super Admin'&&['centers','users'].includes(destination)){
+  page=destination;history.replaceState(null,'',location.pathname)
+ }
  state={users:data.users,centers:data.centers.map(d=>d.center),courses:data.centers.flatMap(d=>d.courses),audit:data.audit,basics:data.basics,basicRevision:data.revision,contacts:{},stages:{},imports:{}}
  for(const [id,d] of Object.entries(records)){
   state.contacts[id]=d.contacts;state.stages[id]=d.stage==='Draft'?'Draft':'Submitted'
@@ -43,10 +47,10 @@ async function connect(){
  })
  }catch(e){statusText('Unable to connect to Firebase. '+message(e))}
 }
-function persist(op){
+function persist(op,target){
  if(op==='save')for(const c of state.courses)if(c.cc===cc&&['One-time','Event-based'].includes(c.recurrence))c.interval=''
  const code=cc
- const payload=structuredClone(op==='users'?state.users:op==='basics'?state.basics:{
+ const payload=structuredClone(op==='users'?state.users.filter(u=>u.email===target):op==='basics'?state.basics:{
   center:center(),courses:state.courses.filter(c=>c.cc===code),contacts:state.contacts[code]||{},imports:state.imports[code]})
  busy++
  queue=queue.then(async()=>{

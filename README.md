@@ -24,3 +24,7 @@ Returning or reopening archives the prior round, clears current signatures and s
 
 ## Employee Portal
 Verified company Google users without an assigned role open the portal by default. Assigned accounts can open Employee Portal from Training Need. Approval links still use the restricted workspace. Disabled accounts remain blocked. The final approver publishes a filtered snapshot to tmPortal atomically with the last signature. Reopening removes the snapshot. Read access starts at midnight Bangkok time on 1 January 2027. The final approver is trusted to publish accurate course and position fields. Rules enforce the approval transition and version but cannot compare every nested item with the original JSON.
+
+## Administration
+Super Admins can add 3–6 digit Cost Center codes, set initial positions, and rename Draft centers. Codes are permanent. Use Positions for later roster changes.
+Users & Access supports an Excel template and a current access export generated locally. Protect exported files as internal data. Use one row per email, with comma-separated assigned codes. Uploading replaces that account's assignments. Omitted accounts stay unchanged. Changes to Role apply default permissions. Existing custom permissions survive same-role updates. Super Admins require individual management. Preview and confirm up to 400 changed rows per transaction. A stale settings version requires a reload and a fresh preview.
