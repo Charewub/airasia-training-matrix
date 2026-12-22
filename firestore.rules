@@ -52,13 +52,17 @@ service cloud.firestore {
    return !exists(path) && getAfter(path).data.code==id && getAfter(path).data.version==n.version;
   }
   function draft(id,d,n,fields){
-   return d.stage=='Draft' && n.stage=='Draft'
-    && (!fields.hasAny(['name']) || (superAdmin() && n.name is string && n.name.size()>0 && n.name.size()<=120))
+   let admin=superAdmin();
+   let u=get(member()).data;
+   let edit=admin||'Edit draft' in u.permissions;
+   let roster=admin||'Manage positions' in u.permissions;
+   return d.stage=='Draft' && n.stage=='Draft' && (admin||scope(id))
+    && (!fields.hasAny(['name']) || (admin && n.name is string && n.name.size()>0 && n.name.size()<=120))
     && fields.hasOnly(['name','positions','courses','contacts','imports','version','event'])
-    && (!fields.hasAny(['positions']) || can(id,'Manage positions'))
-    && (!fields.hasAny(['contacts','courses']) || can(id,'Edit draft'))
-    && (!fields.hasAny(['imports']) || superAdmin() || (can(id,'Edit draft') && get(member()).data.role=='Department Admin'))
-    && (can(id,'Edit draft') || can(id,'Manage positions'));
+    && (!fields.hasAny(['positions']) || roster)
+    && (!fields.hasAny(['contacts','courses']) || edit)
+    && (!fields.hasAny(['imports']) || admin || (edit && u.role=='Department Admin'))
+    && (edit||roster);
   }
   function route(id,d,n,fields){
    return d.stage=='Draft' && n.stage=='Prepared' && can(id,'Submit to TMC')
@@ -87,7 +91,8 @@ service cloud.firestore {
   }
   function reset(id,d,n,fields){
    return d.stage!='Draft' && n.stage=='Draft' && (can(id,'Edit draft') || signer(d))
-    && fields.hasOnly(['signatures','stage','reason','revision','basics','version','event'])
+    && fields.hasOnly(['signatures','stage','reason','revision','basics','version','event','exception','signedVersion'])
+    && n.get('exception',{})=={} && n.get('signedVersion',0)==0
     && n.signatures=={} && n.reason.size()>0 && n.revision==0 && n.basics=='[]'
     && getAfter(/databases/$(database)/documents/tmCenters/$(id)/history/$(n.event)).data==d;
   }
@@ -95,9 +100,9 @@ service cloud.firestore {
    function before(){return get(/databases/$(database)/documents/tmCenters/$(id)).data;}
    function after(){return getAfter(/databases/$(database)/documents/tmCenters/$(id)).data;}
    allow read: if enabled() && request.time >= timestamp.date(2027,1,1)-duration.value(7,'h');
-   allow create,update: if enabled() && before().stage=='Approved' && (signer(before()) || superAdmin())
+   allow create,update: if enabled() && ((before().stage=='Approved' && signer(before())) || (superAdmin() && after().version==before().version+1))
     && after().stage=='Complete' && request.resource.data.version==after().version
-    && request.resource.data.keys().hasOnly(['version','name','positions','courses'])
+    && request.resource.data.keys().hasOnly(['version','name','positions','courses','publication'])
     && request.resource.data.name==after().name && request.resource.data.positions is list && request.resource.data.courses is list;
    allow delete: if enabled() && before().stage=='Complete' && after().stage=='Draft';
   }
@@ -105,12 +110,37 @@ service cloud.firestore {
    allow get: if superAdmin() || scope(id) || participant(resource.data);
    allow list: if superAdmin();
    allow create: if superAdmin() && request.resource.data.stage=='Draft' && request.resource.data.signatures=={};
+   function edition(d,n,fields){
+    let snapshot=/databases/$(database)/documents/tmCenters/$(id)/versions/$(n.event);
+    let v=getAfter(snapshot).data;
+    return superAdmin() && !exists(snapshot) && v.original==d && v.version==n.version
+     && ((v.operation=='amend' && d.stage=='Complete' && n.stage=='Complete'
+       && fields.hasOnly(['courses','version','event','signedVersion']) && n.courses!=d.courses
+       && n.signedVersion==(d.get('signedVersion',0)>0?d.signedVersion:d.version))
+      ||(v.operation=='force' && d.stage in ['Draft','Prepared','Reviewed','Approved']
+       && (n.stage=='Complete'||(d.stage=='Prepared'&&n.stage=='Reviewed')||(d.stage=='Reviewed'&&n.stage=='Approved'))
+       && fields.hasOnly(['stage','exception','version','event','round','basics','revision','reason'])
+       && n.exception.keys().hasOnly(['Prepared','Reviewed','Approved']) && n.exception.size()>0
+       && !n.exception.keys().hasAny(d.signatures.keys())
+       && (d.stage=='Draft' ? n.round==d.round+1 && n.basics==config().basics && n.revision==config().revision
+         : n.round==d.round && n.basics==d.basics && n.revision==d.revision)));
+   }
+   match /versions/{key}{
+    allow read: if superAdmin();
+    allow create: if superAdmin() && getAfter(/databases/$(database)/documents/tmCenters/$(id)).data.event==key
+     && request.resource.data.actor==email() && request.resource.data.at==request.time
+     && request.resource.data.reason is string && request.resource.data.reason.size()>=5
+     && request.resource.data.reason.size()<=300;
+   }
    function change(d,n){
     let fields=n.diff(d).affectedKeys();
-    return n.version==d.version+1 && audit(id,n)
-     && (d.stage!='Complete'||!existsAfter(/databases/$(database)/documents/tmPortal/$(id)))
+    return n.version==d.version+1
+     && (d.stage!='Complete'||n.stage=='Complete'||!existsAfter(/databases/$(database)/documents/tmPortal/$(id)))
      && (n.stage!='Complete'||getAfter(/databases/$(database)/documents/tmPortal/$(id)).data.version==n.version)
-     && (draft(id,d,n,fields)||route(id,d,n,fields)||sign(d,n,fields)||reset(id,d,n,fields));
+     && (n.stage=='Draft' ? (audit(id,n) && (d.stage=='Draft'?draft(id,d,n,fields):reset(id,d,n,fields)))
+        : n.stage=='Prepared' ? (audit(id,n) && route(id,d,n,fields))
+        : fields.hasAny(['signatures']) ? (audit(id,n) && sign(d,n,fields))
+        : edition(d,n,fields));
    }
    allow update: if enabled() && change(resource.data,request.resource.data);
    match /history/{key}{

@@ -3,7 +3,7 @@ let queue=Promise.resolve(),fault=false,busy=0
 const roles=['Prepared','Reviewed','Approved']
 const statusText=text=>{const node=$('#sync')||$('#auth-status');if(node)node.textContent=text}
 const message=e=>String(e?.message||e)
-const flowLabel=()=>({Prepared:'Awaiting preparation',Reviewed:'Awaiting review',Approved:'Awaiting approval',Complete:'Approved'})[records[cc]?.stage]||'Draft'
+const flowLabel=()=>({Prepared:'Awaiting preparation',Reviewed:'Awaiting review',Approved:'Awaiting approval',Complete:records[cc]?.signedVersion?'Revised · v'+records[cc].version:Object.keys(records[cc]?.exception||{}).length?'Completed':'Approved'})[records[cc]?.stage]||'Draft'
 const flowDate=t=>new Date(t).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Bangkok'})+' ICT'
 function validateContacts(c){for(const r of roles)if(c[r+'Email']&&!validContactEmail(c[r+'Email']))throw Error('Use @airasia.com contacts.')}
 function install(data){
@@ -77,7 +77,12 @@ function approvalPanel(){
  const assigned=d.contacts[d.stage+'Email']?.toLowerCase()===user.email
  const buttons=[button('Copy link','share-link')]
  if(d.stage==='Draft'&&can('Submit to TMC'))buttons.push(button('Start approval','submit','primary'))
- if(user.role==='Super Admin'&&d.stage==='Approved')buttons.push(button('Attach signed approval','external-approval','primary'))
+ if(user.role==='Super Admin'){
+  if(d.stage!=='Complete')buttons.push(button('Force complete','force-all','primary'))
+  if(['Prepared','Reviewed'].includes(d.stage))buttons.push(button('Complete '+d.stage,'force-step'))
+  if(d.stage==='Complete')buttons.push(button('Edit Matrix','amend','primary'))
+  buttons.push(button('Version history','versions','subtle'))
+ }
  if(assigned)buttons.push(button('Return for changes','send-back'),button({Prepared:'Sign & Submit',Reviewed:'Sign & Review',Approved:'Sign & Approve'}[d.stage],'open-sign','primary'))
  if(d.stage!=='Draft'&&can('Edit draft'))buttons.push(button('Reopen draft','reopen','link'))
  return `<section class="flow-panel"><div><strong>Prepared → Reviewed → Approved</strong><p class="help">${esc(flowLabel())} · ${esc(d.contacts[d.stage+'Email']||d.reason||'Share this link with the assigned signers.')}</p></div><div class="buttonrow">${buttons.join('')}</div></section>`
@@ -86,7 +91,10 @@ function inkSvg(lines){
  return `<svg viewBox="0 0 600 180" width="104" height="32" aria-label="Signature">${lines.map(l=>`<polyline points="${esc(l.map(pair=>pair.join(',')).join(' '))}" fill="none" stroke="#174883" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>`).join('')}</svg>`
 }
 function signMark(r){
- const s=records[cc]?.signatures?.[r]
+ const record=records[cc],entry=record?.exception?.[r]
+ if(record?.signedVersion)return '<small>Original record · v'+esc(record.signedVersion)+'</small>'
+ if(entry)return entry.image?'<div class="external-mark"><button data-proof="'+r+'"><img alt="Attachment" src="'+esc(entry.image)+'"></button><small>Attachment</small></div>':'<small>Step waived</small>'
+ const s=record?.signatures?.[r]
  if(s?.method==='external')return '<div class="external-mark"><button type="button" data-action="view-evidence" aria-label="View signed approval"><img alt="Signed approval" src="'+esc(s.image)+'"></button><small>External approval · Round '+esc(s.round)+'<br>Recorded by '+esc(s.email)+' · '+esc(flowDate(s.at))+'</small></div>'
  return s?`<div class="ink">${inkSvg(s.ink)}<small>${esc(flowDate(s.at))}</small></div>`:''
 }
@@ -253,35 +261,89 @@ async function approvalImage(file){
   throw Error('Crop to the signed approval section and try again.')
  }finally{bitmap.close()}
 }
-function externalDialog(d){
- modal('<h2>Attach signed approval</h2><strong>'+esc(cc+' · '+d.name+' · Round '+d.round)+'</strong><p>'+esc(d.contacts.ApprovedName+' · '+d.contacts.ApprovedEmail)+'</p><div class="proof-form"><p>Use evidence signed by the designated approver for this revision. Keep the original document for audit. The image will be visible to people with matrix access.</p><label>Signed approval · PNG or JPEG, up to 8 MB<input type="file" id="proof-file" accept="image/png,image/jpeg"></label><img hidden id="proof-preview" alt="Attachment preview"><label>Reason and approval reference<textarea id="proof-reason" maxlength="300" placeholder="Reason, document reference and date"></textarea></label><label><input type="checkbox" id="proof-confirm"> I verified the approval for this revision and am authorized to record it.</label><p id="proof-error" role="alert"></p></div>','<button id="proof-save" class="primary" disabled>Record approval</button>')
- const file=$('#proof-file'),image=$('#proof-preview'),reason=$('#proof-reason'),confirmBox=$('#proof-confirm'),save=$('#proof-save'),err=$('#proof-error')
- const update=()=>{save.disabled=image.hidden||reason.value.trim().length<5||!confirmBox.checked}
- reason.oninput=confirmBox.onchange=update
- file.onchange=async()=>{
-  const current=file.files[0]
-  image.hidden=true;confirmBox.checked=false;err.textContent='';update()
-  if(!current)return
-  try{
-   const src=await approvalImage(current)
-   if(file.files[0]!==current)return
-   image.src=src;image.hidden=false;update()
-  }catch(e){err.textContent=message(e)}
- }
- save.onclick=async()=>{
-  if(save.disabled||records[cc]!==d)return
-  if(await askUser('This completes CC '+cc+' and records '+user.email+' as the person who attached the evidence.','Confirm external approval','Complete approval')){
-   changeStage('external',{image:image.src,reason:reason.value.trim()})
-  }
- }
-}
 document.addEventListener('click',e=>{
  const action=e.target.closest('[data-action]')?.dataset.action
  const d=records[cc]
- if(action==='external-approval'&&user?.role==='Super Admin'&&d?.stage==='Approved')externalDialog(d)
+
  if(action==='view-evidence'){
   const s=d?.signatures?.Approved
   if(s?.method!=='external')return
   modal('<h2>External approval · '+esc(cc)+'</h2><p>Approver · '+esc(s.approver)+'</p><p>Recorded by '+esc(s.email)+' · '+esc(flowDate(s.at))+'</p><p style="overflow-wrap:anywhere">'+esc(s.reason)+'</p><img class="proof-view" alt="Signed approval" src="'+esc(s.image)+'">','')
  }
+})
+function revisionBox(title,content,action){
+ modal('<h2>'+esc(title)+'</h2><p>'+esc(cc+' · '+center().name+' · v'+records[cc].version)+'</p><section class="proof-form">'+content+'<label>Reason for this revision<textarea id="version-note" maxlength="300"></textarea></label><p role="alert" id="revision-error"></p></section>','<button class="primary" id="commit-revision">'+esc(action)+'</button>')
+}
+function forceDialog(d,single){
+ const steps=single?[d.stage]:roles.filter(r=>!d.signatures[r]&&!d.exception?.[r])
+ const issues=conflicts(matrixCourses())
+ if(issues.length&&d.stage==='Draft')return reviewCourses(issues)
+ const action=single?'Complete '+d.stage:'Force complete'
+ revisionBox(action,'<p>'+(single?'Advance to the next signer.':'Complete this matrix immediately without waiting for signatures.')+' Missing signatures will be marked as waived. Attach only authorized evidence for this revision.</p>'+steps.map(r=>'<label>'+r+' · '+esc(d.contacts[r+'Name']||'Unassigned')+'<input type="file" accept="image/png,image/jpeg" data-upload="'+r+'"><img class="proof-view" hidden alt="Preview"></label>').join(''),action)
+ const images={},save=$('#commit-revision'),error=$('#revision-error')
+ for(const input of $$('#modal [data-upload]'))input.onchange=async()=>{
+  const role=input.dataset.upload,file=input.files[0],img=input.nextElementSibling
+  delete images[role];img.hidden=true;error.textContent=''
+  if(!file)return
+  try{
+   const image=await approvalImage(file)
+   if(input.files[0]!==file)return
+   images[role]=img.src=image;img.hidden=false
+  }catch(e){error.textContent=message(e)}
+ }
+ save.onclick=async()=>{
+  const reason=$('#version-note').value.trim()
+  if(reason.length<5){error.textContent='Enter a reason (at least 5 characters).';return}
+  if($$('#modal [data-upload]').some(i=>i.files.length&&!images[i.dataset.upload])){error.textContent='Wait for each attachment preview or remove invalid files.';return}
+  if(await askUser('CC '+cc+' · '+steps.join(', ')+'. This action is recorded in Version history.',action+'?',action))changeStage('force',{images,single,reason})
+ }
+}
+function correctionDialog(d){
+ const items=d.courses
+ if(!items.length)return showNotice('No department courses to edit.')
+ revisionBox('Edit Matrix','<p>Save a new version without restarting approval. Previous signatures stay with the original version.</p><label>Course<select id="rev-course">'+items.map((c,i)=>'<option value="'+i+'">'+(i+1)+' · '+esc(c.name+' · '+c.phase)+'</option>').join('')+'</select></label><div id="rev-fields"></div>','Save revision')
+ const select=$('#rev-course'),fields=$('#rev-fields'),error=$('#revision-error')
+ const positions=activePositions()
+ select.onchange=()=>{
+  const c=items[select.value]
+  fields.innerHTML='<label>Course name<input id="rev-name" value="'+esc(c.name)+'"></label><label>Duration ('+esc(c.unit)+')<input id="rev-duration" type="number" step="any" value="'+esc(c.duration)+'"></label><label>Recurrence<select id="rev-cycle">'+options(['One-time','Periodic','Event-based'],c.recurrence)+'</select></label><label>Interval (Months)<input type="number" min="1" id="rev-months" value="'+esc(c.interval)+'"></label><label>Conditions / Remark<textarea id="rev-remark">'+esc(c.remark)+'</textarea></label><strong>Required positions</strong>'+positions.map((p,i)=>'<label><input type="checkbox" data-rev="'+i+'" '+(c.positions[p.id]==='Required'?'checked':'')+'> '+esc(p.title)+'</label>').join('')
+  const cycle=$('#rev-cycle'),months=$('#rev-months')
+  cycle.onchange=()=>{months.disabled=cycle.value!=='Periodic';if(months.disabled)months.value=''}
+  cycle.onchange()
+  error.textContent=''
+ }
+ select.onchange()
+ $('#commit-revision').onclick=async()=>{
+  const c=items[select.value],values={...c.positions}
+  for(const input of $$('#rev-fields [data-rev]'))values[positions[input.dataset.rev].id]=input.checked?'Required':'Not required'
+  const payload={id:c.id,positions:values,name:$('#rev-name').value.trim(),duration:$('#rev-duration').valueAsNumber,recurrence:$('#rev-cycle').value,interval:$('#rev-months').disabled?'':$('#rev-months').valueAsNumber,remark:$('#rev-remark').value.trim(),reason:$('#version-note').value.trim()}
+  if(!payload.name||!(payload.duration>0)||conflicts([payload]).length||payload.reason.length<5){error.textContent='Check name, duration, recurrence, event trigger and revision reason (5 characters minimum).';return}
+  if(await askUser(payload.name+' · This revision updates the Employee Portal without requesting signatures again.','Save revision?','Save revision'))changeStage('amend',payload)
+ }
+}
+async function revisionList(){
+ const code=cc
+ try{
+  const rows=await api({op:'versions',code})
+  if(cc!==code)return
+  modal('<h2>Version history · '+esc(code)+'</h2><div class="proof-form">'+(rows.map((v,i)=>'<section><strong>v'+v.version+' · '+(v.operation==='force'?'Force complete':'Matrix revision')+'</strong><p>'+esc(v.actor+' · '+flowDate(v.at))+'</p><p>'+esc(v.reason)+'</p><button data-before="'+i+'">View previous v'+v.original.version+'</button></section>').join('')||'No emergency revisions.')+'</div>','')
+  for(const b of $$('#modal [data-before]'))b.onclick=()=>{
+   const old=rows[b.dataset.before].original
+   const signatures=roles.map(r=>{
+    const sig=old.signatures[r],image=old.exception?.[r]?.image||sig?.image
+    return '<div>'+r+' · '+esc(sig?.email||old.contacts[r+'Email']||'–')+(image?'<img class="proof-view" src="'+esc(image)+'">':sig?.ink?inkSvg(sig.ink):'')+'</div>'
+   }).join('')
+   modal('<h2>CC '+esc(code)+' · v'+old.version+'</h2><div class="proof-form">'+signatures+old.courses.map(c=>'<div><strong>'+esc(c.name)+'</strong><p>'+esc([c.phase,c.duration+' '+c.unit,c.recurrence,c.interval,c.remark].filter(Boolean).join(' · '))+'</p><small>'+esc(old.center.positions.filter(p=>c.positions[p.id]==='Required').map(p=>p.title).join(', '))+'</small></div>').join('')+'</div>','')
+  }
+ }catch(e){showNotice(message(e))}
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button'),d=records[cc]
+ if(!b||!d||page!=='matrix')return
+ if(b.dataset.proof&&d.exception?.[b.dataset.proof]?.image)modal('<h2>'+esc(b.dataset.proof)+'</h2><img class="proof-view" src="'+esc(d.exception[b.dataset.proof].image)+'">','')
+ if(user?.role!=='Super Admin')return
+ const a=b.dataset.action
+ if(['force-step','force-all'].includes(a)&&d.stage!=='Complete')forceDialog(d,a==='force-step')
+ if(a==='amend'&&d.stage==='Complete')correctionDialog(d)
+ if(a==='versions')revisionList()
 })

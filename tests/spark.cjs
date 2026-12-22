@@ -33,7 +33,7 @@ const data=(await load(admin)).centers[0]
 assert.equal(data.center.code,code)
 const contacts={}
 for(const [i,r] of ['Prepared','Reviewed','Approved'].entries()){contacts[r+'Name']=r;contacts[r+'Email']=email('abc'[i])}
-const call=(who,op,version,payload={})=>who.api({op,code,version,revision:1,payload})
+const call=(who,op,version,payload={})=>who.api({op,code,version,revision:1,payload}).catch(e=>{e.message=op+' '+version+' '+e.message;throw e})
 const writable={center:data.center,courses:[],contacts}
 await call(admin,'save',0,writable)
 await assert.rejects(call(admin,'save',0,writable))
@@ -59,7 +59,7 @@ assert.equal((await load(other)).employee,true)
 await assertFails(f.getDoc(f.doc(other.db,'tmCenters/111')))
 await assertFails(f.setDoc(f.doc(other.db,'tmPortal/111'),{version:6}))
 const published=async()=>{let doc;await env.withSecurityRulesDisabled(async ctx=>{doc=(await f.getDoc(f.doc(ctx.firestore(),'tmPortal/111'))).data()});return doc}
-assert.deepEqual(Object.keys(await published()).sort(),['courses','name','positions','version'])
+assert.deepEqual(Object.keys(await published()).sort(),['courses','name','positions','publication','version'])
 assert.equal((await published()).courses[0].name,'Orientation')
 if(Date.now()>=Date.parse('2027-01-01T00:00:00+07:00'))assert.equal((await other.api({op:'portal'})).length,1)
 else await assert.rejects(other.api({op:'portal'}))
@@ -118,6 +118,38 @@ assert(!JSON.stringify(await published()).includes(proof.image))
 await assert.rejects(call(other,'external',13,proof))
 await call(admin,'reopen',13,{reason:'New revision'})
 assert.equal(await published(),undefined)
+const why={reason:'Emergency coverage'}
+const course={id:'train',cc:code,name:'Safety',phase:'Initial',category:'Mandatory by Function',duration:2,unit:'Hours',delivery:'On-site',recurrence:'One-time',interval:'',test:'Yes',remark:'',positions:{'111-0':'Required'}}
+global.user=(await load(admin)).user
+await call(admin,'save',14,{...writable,courses:[course]})
+await assert.rejects(call(admin,'force',15,why))
+await call(other,'force',15,why)
+assert.equal((await published()).publication,'Completed')
+const amendment={...course,...why,duration:5}
+await assert.rejects(call(admin,'amend',16,amendment))
+await call(other,'amend',16,amendment)
+await call(other,'amend',17,{...amendment,duration:6})
+assert.equal((await published()).courses[1].duration,'6')
+const versions=await other.api({op:'versions',code})
+assert.equal(versions[1].original.courses[0].duration,2)
+await assert.rejects(admin.api({op:'versions',code}))
+await call(admin,'reopen',18,why)
+await call(admin,'route',19)
+await call(other,'force',20,{...why,single:true})
+await call(other,'force',21,{...why,single:true})
+await call(c,'sign',22,pen)
+assert.equal((await published()).publication,'Completed')
+await call(other,'amend',23,{...amendment,duration:7})
+const revised=(await load(other)).centers[0]
+assert.equal(revised.signedVersion,23)
+assert.equal(revised.signatures.Approved.email,email('c'))
+assert.equal((await published()).publication,'Revised')
+await call(admin,'reopen',24,why)
+await call(admin,'save',25,{...writable,contacts:{},courses:[course]})
+await call(other,'force',26,{...why,images:{Prepared:proof.image,Reviewed:proof.image,Approved:proof.image}})
+assert.equal((await load(other)).centers[0].exception.Prepared.image,proof.image)
+assert(!JSON.stringify(await published()).includes(proof.image))
+console.log('PASS emergency, corrections and archive')
 console.log('PASS external approval')
 console.log('PASS centers and bulk')
 console.log('PASS backup succession, self protection, department imports')
@@ -125,4 +157,6 @@ console.log('PASS access isolation, version conflict, three signers, lock, perso
 }finally{await env.cleanup()}
 }
 main().catch(e=>{console.error(e.message.slice(0,1100));process.exitCode=1})
+
+
 

@@ -84,3 +84,9 @@
 .external-mark small{color:#5c3540;font-size:12px;line-height:1.25}
 .signature-line:has(.external-mark){height:auto;max-width:100%}
 @media print{.external-mark small{font-size:7pt}.external-mark img{width:21mm;height:10mm}.external-mark button{display:block!important}}
+#rev-fields{display:grid;gap:9px}
+#rev-fields :is(input:not([type=checkbox]),select),#rev-course{width:100%;display:block}
+#revision-error{color:#ac1021}
+.flow-panel .buttonrow{flex-wrap:wrap}
+#modal:has(#rev-fields){max-width:740px}
+#modal .proof-form{overflow-wrap:anywhere}

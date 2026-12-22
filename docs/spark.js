@@ -52,6 +52,9 @@ function sparkApi(f,db,auth){
  return async ({op,code,version,revision,payload})=>{
   const who=auth.currentUser,email=lower(who?.email)
   check(who?.emailVerified&&validContactEmail(email),'Use a verified @airasia.com Google account.')
+  if(op==='versions')return (await list('tmCenters/'+code+'/versions')).map(s=>{
+   const v=s.data();return {...v,at:v.at.toDate().toISOString(),original:decode({id:code,data:()=>v.original})}
+  }).sort((a,b)=>b.version-a.version)
   if(op==='portal')return (await list('tmPortal')).map(s=>({...s.data(),code:s.id}))
   if(op==='load')return read(email,who.uid)
   const event=f.doc(f.collection(db,'tmEvents'))
@@ -114,6 +117,38 @@ function sparkApi(f,db,auth){
     fresh(s.revision,revision)
     validateRoute(decode({id:code,data:()=>d}),JSON.parse(s.basics))
     Object.assign(delta,{stage:'Prepared',round:d.round+1,reason:'',basics:s.basics,revision:s.revision})
+   }else if(op==='force'||op==='amend'){
+    check(payload.reason?.trim().length>=5,'Enter a reason for this revision.')
+    if(op==='force'){
+     check(d.stage!=='Complete','This matrix is already complete.')
+     if(d.stage==='Draft'){
+      const s=(await tx.get(config)).data()
+      fresh(s.revision,revision)
+      Object.assign(delta,{basics:s.basics,revision:s.revision,round:d.round+1,reason:''})
+     }
+     const remaining=roles.filter(r=>!d.signatures[r]&&!d.exception?.[r])
+     const steps=payload.single?[d.stage]:remaining
+     check(steps.every(r=>remaining.includes(r))&&steps.length,'Check the current step.')
+     delta.exception={...d.exception}
+     for(const step of steps){
+      const image=payload.images?.[step]||''
+      check(!image||(/^data:image\/jpeg;base64,/.test(image)&&image.length<=135000),'Invalid attachment.')
+      delta.exception[step]={image,at:f.serverTimestamp()}
+     }
+     delta.stage=payload.single?roles[roles.indexOf(d.stage)+1]||'Complete':'Complete'
+    }else{
+     check(d.stage==='Complete','Only completed matrices can be revised.')
+     const items=JSON.parse(d.courses),course=items.find(c=>c.id===payload.id)
+     check(course,'Select a department course.')
+     const {name,duration,interval,recurrence,remark,positions}=payload
+     check(name.trim()&&duration>0&&Number.isFinite(duration)&&['Periodic','One-time','Event-based'].includes(recurrence),'Check course details.')
+     Object.assign(course,{name:name.trim(),duration,interval,recurrence,remark,positions})
+     Object.assign(delta,{stage:'Complete',courses:pack(items),signedVersion:d.signedVersion||d.version})
+     check(delta.courses!==d.courses,'No changes to save.')
+    }
+    const updated={...d,...delta}
+    check(new TextEncoder().encode(pack(updated)).length<970000,'Reduce attachment size.')
+    validateRoute(decode({id:code,data:()=>updated}),JSON.parse(updated.basics),true)
    }else if(op==='sign'||op==='external'){
     const external=op==='external'
     if(external)check(d.stage==='Approved'&&payload.reason?.trim().length>=5&&payload.image?.startsWith('data:image/jpeg;base64,'),'Check approval evidence and reference.')
@@ -125,8 +160,16 @@ function sparkApi(f,db,auth){
     if(external)check(new TextEncoder().encode(pack([d,signature])).length<990000,'Document too large. Use a smaller image.')
     delta.signatures={...d.signatures,[d.stage]:signature}
     delta.stage=roles[roles.indexOf(d.stage)+1]||'Complete'
+    if(!external&&payload.remember)tx.set(ref('tmInk',who.uid),{ink})
+   }else if(op==='return'||op==='reopen'){
+    if(d.stage==='Complete')tx.delete(ref('tmPortal',code))
+    tx.set(ref('tmCenters',code,'history',event.id),d)
+    Object.assign(delta,{stage:'Draft',signatures:{},exception:{},signedVersion:0,reason:payload.reason.trim(),revision:0,basics:'[]'})
+   }else throw Error('Unknown operation.')
     if(delta.stage==='Complete'){
-     const positions=JSON.parse(d.positions).filter(p=>p.active).map(({id,title})=>({id,title}))
+     const current={...d,...delta}
+     const publication=current.signedVersion?'Revised':Object.keys(current.exception||{}).length?'Completed':'Approved'
+     const positions=JSON.parse(current.positions).filter(p=>p.active).map(({id,title})=>({id,title}))
      const courses=[]
      function publish(c,basic){
       const required=positions.filter(p=>basic||c.positions[p.id]==='Required').map(p=>p.id)
@@ -134,26 +177,22 @@ function sparkApi(f,db,auth){
        phase:String(c.phase||''),duration:String(c.duration||''),unit:String(c.unit||''),delivery:String(c.delivery||''),
        interval:String(c.interval||''),required})
      }
-     JSON.parse(d.basics).filter(c=>c.active).forEach(c=>publish(c,true))
-     JSON.parse(d.courses).forEach(c=>publish(c,false))
-     tx.set(ref('tmPortal',code),{version:delta.version,name:d.name,positions,courses})
+     JSON.parse(current.basics).filter(c=>c.active).forEach(c=>publish(c,true))
+     JSON.parse(current.courses).forEach(c=>publish(c,false))
+     tx.set(ref('tmPortal',code),{version:delta.version,name:d.name,positions,courses,publication})
     }
-    if(!external&&payload.remember)tx.set(ref('tmInk',who.uid),{ink})
-   }else if(op==='return'||op==='reopen'){
-    if(d.stage==='Complete')tx.delete(ref('tmPortal',code))
-    tx.set(ref('tmCenters',code,'history',event.id),d)
-    Object.assign(delta,{stage:'Draft',signatures:{},reason:payload.reason.trim(),revision:0,basics:'[]'})
-   }else throw Error('Unknown operation.')
    tx.update(r,delta)
-   tx.set(event,{actor:email,at:f.serverTimestamp(),code,version:delta.version,before:d.stage,after:delta.stage||d.stage,
+   if(op==='force'||op==='amend'){
+    tx.set(ref('tmCenters',code,'versions',event.id),{actor:email,at:f.serverTimestamp(),operation:op,version:delta.version,reason:payload.reason.trim(),original:d})
+   }else tx.set(event,{actor:email,at:f.serverTimestamp(),code,version:delta.version,before:d.stage,after:delta.stage||d.stage,
     ...(op==='external'?{method:'external',approver:d.contacts.ApprovedEmail,reason:payload.reason.trim()}:{} )})
    return delta.version
   })
  }
  function canFor(code,p){return user.role==='Super Admin'||user.assigned.includes(code)&&user.permissions.includes(p)}
- function validateRoute(d,basics){
+ function validateRoute(d,basics,skipContacts=false){
   const contacts=d.contacts
-  check(roles.every(r=>contacts[r+'Name']?.trim()&&validContactEmail(contacts[r+'Email']))&&new Set(roles.map(r=>lower(contacts[r+'Email']))).size===3,'Set three distinct company emails and names in Edit Matrix.')
+  if(!skipContacts)check(roles.every(r=>contacts[r+'Name']?.trim()&&validContactEmail(contacts[r+'Email']))&&new Set(roles.map(r=>lower(contacts[r+'Email']))).size===3,'Set three distinct company emails and names in Edit Matrix.')
   for(const c of basics.filter(x=>x.active))check(c.recurrence==='Periodic'?Number.isInteger(c.interval)&&c.interval>0:!c.interval&&(c.recurrence!=='Event-based'||c.remark?.trim()),'Check company requirement: '+c.name)
   const positions=d.center.positions.filter(p=>p.active)
   check(positions.length&&(d.courses.length||basics.some(c=>c.active)),'Add courses and positions first.')

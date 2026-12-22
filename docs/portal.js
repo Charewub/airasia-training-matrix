@@ -39,7 +39,7 @@ async function showPortal(employee){
   const {p,c}=item
   search.value=p.title;select.value=c.code;matches.replaceChildren();form.querySelector('button').disabled=false
   const courses=c.courses.filter(x=>x.required.includes(p.id))
-  let html='<div class="head"><div><h2>'+esc(p.title)+' '+badge('Approved','green')+'</h2>'+esc(c.code+' · '+c.name)+' · Effective 1 January 2027</div><button id="printCourses">Print</button></div><div class="counts">'
+  let html='<div class="head"><div><h2>'+esc(p.title)+' '+badge(['Completed','Revised'].includes(c.publication)?c.publication:'Approved','green')+'</h2>'+esc(c.code+' · '+c.name)+' · Effective 1 January 2027</div><button id="printCourses">Print</button></div><div class="counts">'
   for(const [n,label] of [[courses.length,'Required courses'],...['Initial','Recurrent'].map(k=>[courses.filter(x=>x.phase===k).length,k])])html+='<span><b>'+n+'</b> '+label+'</span>'
   html+='</div><div class="tablewrap"><table><thead><tr><th>Course name</th><th>Phase</th><th>Duration</th><th>Interval (Months)</th><th>Delivery</th></tr></thead><tbody>'
   for(const group of new Set(courses.map(x=>x.category))){
