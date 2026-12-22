@@ -25,3 +25,17 @@
 .ink{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ink small{font-size:10px}
 @media print{#sync{display:none}}
+@media screen{.main:has(.matrix-screen){max-width:none;flex:1 1 0%}}
+@media screen and (max-width:760px){.matrix-screen .buttonrow{flex-wrap:wrap;max-width:100%}.matrix-screen .signatures{display:grid;grid-template-columns:minmax(0,1fr)}.matrix-screen .signatures>*{min-width:0;overflow-wrap:anywhere}.matrix-screen .signature-line{max-width:100%}.matrix-screen .matrix-course{position:static;width:180px}}
+@media screen{
+.fit-grid .matrix-table{width:100%;min-width:var(--fit-min)}
+.fit-grid .matrix-table th,.fit-grid .matrix-table td{padding-inline:6px}
+.fit-grid .matrix-table thead tr:first-child th{width:auto}
+.fit-grid col:first-child{width:clamp(245px,13vw,365px)}
+.fit-grid col:nth-child(2){width:78px}
+.fit-grid col:nth-child(3){width:86px}
+.fit-grid col:nth-child(4){width:81px}
+.fit-grid .mx-number{width:100%;min-width:0}
+#fit-matrix{white-space:nowrap}
+}
+@media screen and (max-width:760px){.matrix-screen .matrix-table .matrix-course,.matrix-screen .matrix-table thead tr:nth-child(2) th:first-child{position:static}}
