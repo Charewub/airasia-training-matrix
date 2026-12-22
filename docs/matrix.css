@@ -39,3 +39,34 @@
 #fit-matrix{white-space:nowrap}
 }
 @media screen and (max-width:760px){.matrix-screen .matrix-table .matrix-course,.matrix-screen .matrix-table thead tr:nth-child(2) th:first-child{position:static}}
+
+@media print{
+ @page{size:A4 landscape;margin:9mm 10mm 13mm;
+  @bottom-left{content:"Training Management Center   /   Training Matrix 2027";font:8pt Arial;color:#435269}
+  @bottom-right{content:"Page " counter(page) " / " counter(pages);font:8pt Arial;color:#435269}}
+ html,body,#app,.layout,.main,.print-page,.matrix-print,#employee{box-sizing:border-box;width:100%;max-width:none;margin:0;padding:0;overflow:visible;height:auto;min-height:0}
+ .matrix-print .print-table,#employee table{width:100%;min-width:0;table-layout:fixed;line-height:1.22;font-size:8.5pt}
+ .matrix-print .print-table :is(th,td),#employee :is(th,td){width:auto!important;white-space:normal;overflow-wrap:anywhere;border:0.25mm solid #bbc5d2;padding:1mm;position:static;font-size:8pt}
+ .matrix-print .print-table th{color:#22334b;text-align:center}
+ .matrix-print .print-table tr.audit-id th,.matrix-print .print-table tr.audit-meta th{text-align:left;padding:1.5mm 2mm}
+ .matrix-print .audit-id strong{font-size:12pt}
+ .matrix-print .audit-id span,.matrix-print .audit-meta span{float:right;font-size:8pt}
+ .matrix-print .print-table thead tr:last-child th:first-child{text-align:left}
+ .dense .print-table thead tr:last-child th:nth-child(n+5)>span{display:inline-block;writing-mode:vertical-rl;transform:rotate(180deg);max-height:39mm;vertical-align:middle;text-align:left;line-height:1.08}
+ .matrix-print .matrix-check,.matrix-print .matrix-dash{font-size:10pt;line-height:1}
+ .matrix-print .matrix-group{break-after:avoid}
+ .matrix-print .signatures{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));break-inside:avoid;margin:3mm 0 0;line-height:1.2;border-radius:0}
+ .matrix-print .signatures>div{padding:2mm;min-width:0;overflow-wrap:anywhere}
+ .matrix-print .signature-line{max-width:none;margin:1mm 0}
+ #employee #trainingResult,#employee .tablewrap{width:100%;max-width:none;padding:0;border:none;box-shadow:none;overflow:visible}
+ #employee thead{display:table-header-group}
+ #employee tr{break-inside:avoid}
+ #employee thead th:first-child{width:40%!important}
+ #employee .counts{flex-direction:row;margin:2mm 0;padding:2mm}
+}
+@media print{
+ .dense .print-table thead tr:last-child th:nth-child(n+5)>span{max-height:27mm;font-size:7.5pt;line-height:1.02}
+ .matrix-print .print-table :is(th,td){padding:.65mm .9mm;line-height:1.14}
+ .matrix-print .print-table tr.audit-id th,.matrix-print .print-table tr.audit-meta th{padding:.7mm 2mm}
+ .matrix-print .print-table tbody tr:last-child{break-after:avoid}
+}
