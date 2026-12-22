@@ -7,6 +7,7 @@ const flowLabel=()=>({Prepared:'Awaiting preparation',Reviewed:'Awaiting review'
 const flowDate=t=>new Date(t).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Bangkok'})+' ICT'
 function validateContacts(c){for(const r of roles)if(c[r+'Email']&&!validContactEmail(c[r+'Email']))throw Error('Use @airasia.com contacts.')}
 function install(data){
+ if(data.employee){user=data.user;showPortal(true);return}
  records=Object.fromEntries(data.centers.map(d=>[d.center.code,d]))
  settingsVersion=data.version;centralVersion=data.revision;savedInk=data.ink
  user=data.user;OWNER=user.email

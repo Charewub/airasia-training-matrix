@@ -78,6 +78,16 @@ service cloud.firestore {
     && n.signatures=={} && n.reason.size()>0 && n.revision==0 && n.basics=='[]'
     && getAfter(/databases/$(database)/documents/tmCenters/$(id)/history/$(n.event)).data==d;
   }
+  match /tmPortal/{id}{
+   function before(){return get(/databases/$(database)/documents/tmCenters/$(id)).data;}
+   function after(){return getAfter(/databases/$(database)/documents/tmCenters/$(id)).data;}
+   allow read: if enabled() && request.time >= timestamp.date(2027,1,1)-duration.value(7,'h');
+   allow create,update: if enabled() && before().stage=='Approved' && signer(before())
+    && after().stage=='Complete' && request.resource.data.version==after().version
+    && request.resource.data.keys().hasOnly(['version','name','positions','courses'])
+    && request.resource.data.name==after().name && request.resource.data.positions is list && request.resource.data.courses is list;
+   allow delete: if enabled() && before().stage=='Complete' && after().stage=='Draft';
+  }
   match /tmCenters/{id}{
    allow get: if superAdmin() || scope(id) || participant(resource.data);
    allow list: if superAdmin();
@@ -85,6 +95,8 @@ service cloud.firestore {
    function change(d,n){
     let fields=n.diff(d).affectedKeys();
     return n.version==d.version+1 && audit(id,n)
+     && (d.stage!='Complete'||!existsAfter(/databases/$(database)/documents/tmPortal/$(id)))
+     && (n.stage!='Complete'||getAfter(/databases/$(database)/documents/tmPortal/$(id)).data.version==n.version)
      && (draft(id,d,n,fields)||route(id,d,n,fields)||sign(d,n,fields)||reset(id,d,n,fields));
    }
    allow update: if enabled() && change(resource.data,request.resource.data);

@@ -21,3 +21,6 @@ Returning or reopening archives the prior round, clears current signatures and s
 - Rules enforce identity, permissions, version checks, signer sequence and locking. Editors check training field completeness in the UI. TMC should verify training content before signing.
 - Monitor Firestore usage. The admin dashboard reads the full center list and recent events. Reload after a version conflict and reapply unsaved changes.
 - For local testing install firebase and @firebase/rules-unit-testing outside docs. Run Firestore Emulator on localhost port 8787 for project demo-training, then run node tests/spark.cjs. Tests clear only the emulator project.
+
+## Employee Portal
+Verified company Google users without an assigned role open the portal by default. Assigned accounts can open Employee Portal from Training Need. Approval links still use the restricted workspace. Disabled accounts remain blocked. The final approver publishes a filtered snapshot to tmPortal atomically with the last signature. Reopening removes the snapshot. Read access starts at midnight Bangkok time on 1 January 2027. The final approver is trusted to publish accurate course and position fields. Rules enforce the approval transition and version but cannot compare every nested item with the original JSON.

@@ -3,3 +3,17 @@
 .userfields > .field{grid-column:auto}.userfields .emailfield .field{display:flex}
 
 .positioncheck{cursor:pointer;font-weight:400}.positioncheck input[type=checkbox]{width:20px;height:20px;min-height:20px;accent-color:#e92127;flex-shrink:0}.positioncheck:has(input:checked){color:#243041;background:#fff8f8}
+
+#employee{max-width:1230px;margin:4vh auto;padding:0 4%;color:#202c42}
+#employee form,#employee .counts{display:flex;align-items:end;gap:16px;margin:18px 0}
+#employee label{flex:1;font-weight:500}
+#employee input,#employee select{display:block;width:100%;margin-top:7px}
+#matches{max-height:245px;overflow:auto;margin-bottom:12px}
+#matches button{display:block;width:100%;text-align:left;height:auto;padding:9px 16px}
+#matches button:hover{background:#ffebeb}
+#employee .counts{justify-content:space-around;border:1px solid #dee4ee;border-radius:9px;padding:14px}
+#employee b{color:#df1820;font-size:23px}
+#employee th[colspan]{color:#df1820;background:#ffecec;text-transform:uppercase}
+#employee :is(th,td):not(:first-child){text-align:center}
+@media(max-width:680px){#employee form,#employee .counts{flex-direction:column;align-items:stretch}}
+@media print{#finder,#printCourses{display:none!important}#employee{padding:0;margin:0}#employee .tablewrap{overflow:visible}#employee table{min-width:0}#employee tr{break-inside:avoid}}

@@ -38,7 +38,7 @@ function sparkApi(f,db,auth){
   const link=new URLSearchParams(location.search).get('cc')
   const ids=new Set(assigned)
   if(link&&/^\d{3,6}$/.test(link))ids.add(link)
-  check(admin||ids.size,'Open the link supplied by your department or request access from TMC.')
+  if(!admin&&!ids.size)return {employee:true,user:{email,role:'Viewer',assigned:[],centers:[],permissions:[]}}
   const settings=admin||assigned.length?await get(config):null
   const docs=admin?await list('tmCenters'):await Promise.all([...ids].map(id=>f.getDocFromServer(centerRef(id))))
   const centers=docs.filter(d=>d.exists()).map(decode).sort((a,b)=>a.center.code.localeCompare(b.center.code))
@@ -52,6 +52,7 @@ function sparkApi(f,db,auth){
  return async ({op,code,version,revision,payload})=>{
   const who=auth.currentUser,email=lower(who?.email)
   check(who?.emailVerified&&validContactEmail(email),'Use a verified @airasia.com Google account.')
+  if(op==='portal')return (await list('tmPortal')).map(s=>({...s.data(),code:s.id}))
   if(op==='load')return read(email,who.uid)
   const event=f.doc(f.collection(db,'tmEvents'))
   return f.runTransaction(db,async tx=>{
@@ -98,8 +99,22 @@ function sparkApi(f,db,auth){
     const signature={email,uid:who.uid,at:f.serverTimestamp(),ink}
     delta.signatures={...d.signatures,[d.stage]:signature}
     delta.stage=roles[roles.indexOf(d.stage)+1]||'Complete'
+    if(delta.stage==='Complete'){
+     const positions=JSON.parse(d.positions).filter(p=>p.active).map(({id,title})=>({id,title}))
+     const courses=[]
+     function publish(c,basic){
+      const required=positions.filter(p=>basic||c.positions[p.id]==='Required').map(p=>p.id)
+      if(required.length)courses.push({name:String(c.name),category:basic?'Company basic requirements':String(c.category),
+       phase:String(c.phase||''),duration:String(c.duration||''),unit:String(c.unit||''),delivery:String(c.delivery||''),
+       interval:String(c.interval||''),required})
+     }
+     JSON.parse(d.basics).filter(c=>c.active).forEach(c=>publish(c,true))
+     JSON.parse(d.courses).forEach(c=>publish(c,false))
+     tx.set(ref('tmPortal',code),{version:delta.version,name:d.name,positions,courses})
+    }
     if(payload.remember)tx.set(ref('tmInk',who.uid),{ink})
    }else if(op==='return'||op==='reopen'){
+    if(d.stage==='Complete')tx.delete(ref('tmPortal',code))
     tx.set(ref('tmCenters',code,'history',event.id),d)
     Object.assign(delta,{stage:'Draft',signatures:{},reason:payload.reason.trim(),revision:0,basics:'[]'})
    }else throw Error('Unknown operation.')

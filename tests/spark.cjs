@@ -54,7 +54,18 @@ await assertFails(f.getDoc(f.doc(b.db,'tmInk/a')))
 await call(b,'sign',3,pen)
 await call(c,'sign',4,pen)
 assert.equal((await load(admin)).centers[0].stage,'Complete')
+location.search=''
+assert.equal((await load(other)).employee,true)
+await assertFails(f.getDoc(f.doc(other.db,'tmCenters/111')))
+await assertFails(f.setDoc(f.doc(other.db,'tmPortal/111'),{version:6}))
+const published=async()=>{let doc;await env.withSecurityRulesDisabled(async ctx=>{doc=(await f.getDoc(f.doc(ctx.firestore(),'tmPortal/111'))).data()});return doc}
+assert.deepEqual(Object.keys(await published()).sort(),['courses','name','positions','version'])
+assert.equal((await published()).courses[0].name,'Orientation')
+if(Date.now()>=Date.parse('2027-01-01T00:00:00+07:00'))assert.equal((await other.api({op:'portal'})).length,1)
+else await assert.rejects(other.api({op:'portal'}))
+location.search='?cc=111'
 await call(admin,'reopen',5,{reason:'Revise'})
+assert.equal(await published(),undefined)
 await assert.rejects(load(a))
 await call(admin,'route',6)
 await call(a,'return',7,{reason:'Return'})
@@ -78,3 +89,4 @@ console.log('PASS access isolation, version conflict, three signers, lock, perso
 }finally{await env.cleanup()}
 }
 main().catch(e=>{console.error(e.message.slice(0,1100));process.exitCode=1})
+
