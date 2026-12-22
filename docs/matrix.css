@@ -70,3 +70,17 @@
  .matrix-print .print-table tr.audit-id th,.matrix-print .print-table tr.audit-meta th{padding:.7mm 2mm}
  .matrix-print .print-table tbody tr:last-child{break-after:avoid}
 }
+.proof-form{display:grid;gap:14px;margin-top:14px;max-height:62vh;overflow:auto}
+.proof-form input[type=file],.proof-form textarea{display:block;width:100%;margin-top:5px}
+.proof-form input[type=checkbox]{width:18px;height:18px;vertical-align:middle;accent-color:#e6232b}
+.proof-form p{font-size:14px;color:#59667d}
+#proof-error{color:#b21b24}
+#proof-preview,.proof-view{width:100%;max-height:180px;object-fit:contain;border:1px solid #dbe1ec;border-radius:8px}
+.proof-view{max-height:60vh}
+#modal:has(.proof-view){max-width:980px}
+.external-mark{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+.external-mark button{padding:0;border:0;background:white;height:auto;display:block;flex:none}
+.external-mark img{display:block;width:94px;height:44px;object-fit:contain}
+.external-mark small{color:#5c3540;font-size:12px;line-height:1.25}
+.signature-line:has(.external-mark){height:auto;max-width:100%}
+@media print{.external-mark small{font-size:7pt}.external-mark img{width:21mm;height:10mm}.external-mark button{display:block!important}}

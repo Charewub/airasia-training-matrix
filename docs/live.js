@@ -77,6 +77,7 @@ function approvalPanel(){
  const assigned=d.contacts[d.stage+'Email']?.toLowerCase()===user.email
  const buttons=[button('Copy link','share-link')]
  if(d.stage==='Draft'&&can('Submit to TMC'))buttons.push(button('Start approval','submit','primary'))
+ if(user.role==='Super Admin'&&d.stage==='Approved')buttons.push(button('Attach signed approval','external-approval','primary'))
  if(assigned)buttons.push(button('Return for changes','send-back'),button({Prepared:'Sign & Submit',Reviewed:'Sign & Review',Approved:'Sign & Approve'}[d.stage],'open-sign','primary'))
  if(d.stage!=='Draft'&&can('Edit draft'))buttons.push(button('Reopen draft','reopen','link'))
  return `<section class="flow-panel"><div><strong>Prepared → Reviewed → Approved</strong><p class="help">${esc(flowLabel())} · ${esc(d.contacts[d.stage+'Email']||d.reason||'Share this link with the assigned signers.')}</p></div><div class="buttonrow">${buttons.join('')}</div></section>`
@@ -86,6 +87,7 @@ function inkSvg(lines){
 }
 function signMark(r){
  const s=records[cc]?.signatures?.[r]
+ if(s?.method==='external')return '<div class="external-mark"><button type="button" data-action="view-evidence" aria-label="View signed approval"><img alt="Signed approval" src="'+esc(s.image)+'"></button><small>External approval · Round '+esc(s.round)+'<br>Recorded by '+esc(s.email)+' · '+esc(flowDate(s.at))+'</small></div>'
  return s?`<div class="ink">${inkSvg(s.ink)}<small>${esc(flowDate(s.at))}</small></div>`:''
 }
 async function routeMatrix(){
@@ -225,3 +227,61 @@ function reviewCourses(issues){
   if(!fault)toast('Saved to Firebase · '+(issues.length-changes.size)+' remaining')
  }
 }
+
+async function approvalImage(file){
+ if(!file||!['image/png','image/jpeg'].includes(file.type)||file.size>8*1024*1024)throw Error('Choose a PNG or JPEG up to 8 MB.')
+ const bitmap=await createImageBitmap(file)
+ try{
+  const canvas=document.createElement('canvas')
+  const scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height))
+  canvas.width=Math.max(1,Math.round(bitmap.width*scale))
+  canvas.height=Math.max(1,Math.round(bitmap.height*scale))
+  const ctx=canvas.getContext('2d')
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height)
+  ctx.drawImage(bitmap,0,0,canvas.width,canvas.height)
+  const data=ctx.getImageData(0,0,canvas.width,canvas.height).data
+  let dark=0,light=0
+  for(let i=0;i<data.length;i+=4){
+   if(data[i]+data[i+1]+data[i+2]<600)dark++
+   else light++
+  }
+  if(dark<20||light<20)throw Error('The attachment appears blank.')
+  for(const q of [.92,.82,.72,.62,.5]){
+   const image=canvas.toDataURL('image/jpeg',q)
+   if(image.length<=135000)return image
+  }
+  throw Error('Crop to the signed approval section and try again.')
+ }finally{bitmap.close()}
+}
+function externalDialog(d){
+ modal('<h2>Attach signed approval</h2><strong>'+esc(cc+' · '+d.name+' · Round '+d.round)+'</strong><p>'+esc(d.contacts.ApprovedName+' · '+d.contacts.ApprovedEmail)+'</p><div class="proof-form"><p>Use evidence signed by the designated approver for this revision. Keep the original document for audit. The image will be visible to people with matrix access.</p><label>Signed approval · PNG or JPEG, up to 8 MB<input type="file" id="proof-file" accept="image/png,image/jpeg"></label><img hidden id="proof-preview" alt="Attachment preview"><label>Reason and approval reference<textarea id="proof-reason" maxlength="300" placeholder="Reason, document reference and date"></textarea></label><label><input type="checkbox" id="proof-confirm"> I verified the approval for this revision and am authorized to record it.</label><p id="proof-error" role="alert"></p></div>','<button id="proof-save" class="primary" disabled>Record approval</button>')
+ const file=$('#proof-file'),image=$('#proof-preview'),reason=$('#proof-reason'),confirmBox=$('#proof-confirm'),save=$('#proof-save'),err=$('#proof-error')
+ const update=()=>{save.disabled=image.hidden||reason.value.trim().length<5||!confirmBox.checked}
+ reason.oninput=confirmBox.onchange=update
+ file.onchange=async()=>{
+  const current=file.files[0]
+  image.hidden=true;confirmBox.checked=false;err.textContent='';update()
+  if(!current)return
+  try{
+   const src=await approvalImage(current)
+   if(file.files[0]!==current)return
+   image.src=src;image.hidden=false;update()
+  }catch(e){err.textContent=message(e)}
+ }
+ save.onclick=async()=>{
+  if(save.disabled||records[cc]!==d)return
+  if(await askUser('This completes CC '+cc+' and records '+user.email+' as the person who attached the evidence.','Confirm external approval','Complete approval')){
+   changeStage('external',{image:image.src,reason:reason.value.trim()})
+  }
+ }
+}
+document.addEventListener('click',e=>{
+ const action=e.target.closest('[data-action]')?.dataset.action
+ const d=records[cc]
+ if(action==='external-approval'&&user?.role==='Super Admin'&&d?.stage==='Approved')externalDialog(d)
+ if(action==='view-evidence'){
+  const s=d?.signatures?.Approved
+  if(s?.method!=='external')return
+  modal('<h2>External approval · '+esc(cc)+'</h2><p>Approver · '+esc(s.approver)+'</p><p>Recorded by '+esc(s.email)+' · '+esc(flowDate(s.at))+'</p><p style="overflow-wrap:anywhere">'+esc(s.reason)+'</p><img class="proof-view" alt="Signed approval" src="'+esc(s.image)+'">','')
+ }
+})

@@ -65,13 +65,25 @@ service cloud.firestore {
     && fields.hasOnly(['stage','round','reason','basics','revision','version','event'])
     && valid(d.contacts) && n.round==d.round+1 && n.revision==config().revision && n.basics==config().basics;
   }
+  function externalApproval(d,n,s){
+   let e=getAfter(/databases/$(database)/documents/tmEvents/$(n.event)).data;
+   return d.stage=='Approved' && n.stage=='Complete' && superAdmin()
+    && d.signatures.keys().hasAll(['Prepared','Reviewed'])
+    && s.keys().hasOnly(['method','email','uid','at','image','approver','reason','round'])
+    && s.method=='external' && s.approver==d.contacts.ApprovedEmail && s.round==d.round
+    && s.image is string && s.image.size()>500 && s.image.size()<=135000 && s.image.matches('^data:image/jpeg;base64,/9j/[a-zA-Z0-9+/=]+')
+    && s.reason is string && s.reason.size()>=5 && s.reason.size()<=300
+    && e.method=='external' && e.approver==s.approver && e.reason==s.reason && e.actor==email();
+  }
   function sign(d,n,fields){
    let next={'Prepared':'Reviewed','Reviewed':'Approved','Approved':'Complete'};
-   return signer(d) && n.stage==next[d.stage] && fields.hasOnly(['signatures','stage','version','event'])
+   let s=n.signatures[d.stage];
+   return n.stage==next[d.stage] && fields.hasOnly(['signatures','stage','version','event'])
     && n.signatures.diff(d.signatures).affectedKeys()==[d.stage].toSet()
     && !(d.stage in d.signatures) && n.signatures[d.stage].email==email()
     && n.signatures[d.stage].uid==request.auth.uid && n.signatures[d.stage].at==request.time
-    && n.signatures[d.stage].ink is string && n.signatures[d.stage].ink.size()>12 && n.signatures[d.stage].ink.size()<50000;
+    && ((signer(d) && s.keys().hasOnly(['email','uid','at','ink']) && s.ink is string && s.ink.size()>12 && s.ink.size()<50000)
+     || externalApproval(d,n,s));
   }
   function reset(id,d,n,fields){
    return d.stage!='Draft' && n.stage=='Draft' && (can(id,'Edit draft') || signer(d))
@@ -83,7 +95,7 @@ service cloud.firestore {
    function before(){return get(/databases/$(database)/documents/tmCenters/$(id)).data;}
    function after(){return getAfter(/databases/$(database)/documents/tmCenters/$(id)).data;}
    allow read: if enabled() && request.time >= timestamp.date(2027,1,1)-duration.value(7,'h');
-   allow create,update: if enabled() && before().stage=='Approved' && signer(before())
+   allow create,update: if enabled() && before().stage=='Approved' && (signer(before()) || superAdmin())
     && after().stage=='Complete' && request.resource.data.version==after().version
     && request.resource.data.keys().hasOnly(['version','name','positions','courses'])
     && request.resource.data.name==after().name && request.resource.data.positions is list && request.resource.data.courses is list;

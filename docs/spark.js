@@ -25,7 +25,7 @@ function sparkApi(f,db,auth){
   }
   const signatures={}
   for(const [role,sig] of Object.entries(x.signatures)){
-   signatures[role]={email:sig.email,at:sig.at.toDate().toISOString(),ink:JSON.parse(sig.ink)}
+   signatures[role]=sig.method==="external"?{...sig,at:sig.at.toDate().toISOString()}:{email:sig.email,at:sig.at.toDate().toISOString(),ink:JSON.parse(sig.ink)}
   }
   return {...x,center:{code:id,name:x.name,positions},courses,imports:JSON.parse(x.imports)||undefined,signatures,
    basics:x.stage==='Draft'?undefined:JSON.parse(x.basics),revision:x.stage==='Draft'?undefined:x.revision}
@@ -46,7 +46,7 @@ function sparkApi(f,db,auth){
   const logs=admin?(await f.getDocsFromServer(f.query(f.collection(db,'tmEvents'),f.orderBy('at','desc'),f.limit(150)))).docs:[]
   const ink=await get(ref('tmInk',uid))
   return {centers,users,user:{...(profile||{email,role:'Reviewer',active:true,permissions:[]}),assigned,centers:centers.map(d=>d.center.code)},
-   audit:logs.map(s=>{const e=s.data();return {actor:e.actor,cc:e.code,at:e.at.toDate().toISOString(),action:e.before===e.after?'Update':e.before+' → '+e.after,details:'v'+e.version}}),
+   audit:logs.map(s=>{const e=s.data();return {actor:e.actor,cc:e.code,at:e.at.toDate().toISOString(),action:e.before===e.after?'Update':e.before+' → '+e.after,details:'v'+e.version+(e.method==='external'?' · External approval · '+e.approver+' · '+e.reason:'')}}),
    version:settings?.version||0,revision:settings?.revision||0,basics:JSON.parse(settings?.basics||'[]'),ink:ink?JSON.parse(ink.ink):null}
  }
  return async ({op,code,version,revision,payload})=>{
@@ -114,10 +114,15 @@ function sparkApi(f,db,auth){
     fresh(s.revision,revision)
     validateRoute(decode({id:code,data:()=>d}),JSON.parse(s.basics))
     Object.assign(delta,{stage:'Prepared',round:d.round+1,reason:'',basics:s.basics,revision:s.revision})
-   }else if(op==='sign'){
-    const ink=pack(payload.ink)
-    check(ink.length<50000,'Please draw a shorter signature.')
-    const signature={email,uid:who.uid,at:f.serverTimestamp(),ink}
+   }else if(op==='sign'||op==='external'){
+    const external=op==='external'
+    if(external)check(d.stage==='Approved'&&payload.reason?.trim().length>=5&&payload.image?.startsWith('data:image/jpeg;base64,'),'Check approval evidence and reference.')
+    const ink=external?null:pack(payload.ink)
+    check(external||ink.length<50000,'Please draw a shorter signature.')
+    const signature={email,uid:who.uid,at:f.serverTimestamp(),...(external?{
+     method:'external',approver:d.contacts.ApprovedEmail,reason:payload.reason.trim(),round:d.round,image:payload.image
+    }:{ink})}
+    if(external)check(new TextEncoder().encode(pack([d,signature])).length<990000,'Document too large. Use a smaller image.')
     delta.signatures={...d.signatures,[d.stage]:signature}
     delta.stage=roles[roles.indexOf(d.stage)+1]||'Complete'
     if(delta.stage==='Complete'){
@@ -133,14 +138,15 @@ function sparkApi(f,db,auth){
      JSON.parse(d.courses).forEach(c=>publish(c,false))
      tx.set(ref('tmPortal',code),{version:delta.version,name:d.name,positions,courses})
     }
-    if(payload.remember)tx.set(ref('tmInk',who.uid),{ink})
+    if(!external&&payload.remember)tx.set(ref('tmInk',who.uid),{ink})
    }else if(op==='return'||op==='reopen'){
     if(d.stage==='Complete')tx.delete(ref('tmPortal',code))
     tx.set(ref('tmCenters',code,'history',event.id),d)
     Object.assign(delta,{stage:'Draft',signatures:{},reason:payload.reason.trim(),revision:0,basics:'[]'})
    }else throw Error('Unknown operation.')
    tx.update(r,delta)
-   tx.set(event,{actor:email,at:f.serverTimestamp(),code,version:delta.version,before:d.stage,after:delta.stage||d.stage})
+   tx.set(event,{actor:email,at:f.serverTimestamp(),code,version:delta.version,before:d.stage,after:delta.stage||d.stage,
+    ...(op==='external'?{method:'external',approver:d.contacts.ApprovedEmail,reason:payload.reason.trim()}:{} )})
    return delta.version
   })
  }
