@@ -1,6 +1,105 @@
 rules_version = '2';
 service cloud.firestore {
  match /databases/{database}/documents {
-  match /{document=**} { allow read, write: if false; }
+  function email(){ return request.auth.token.email.lower(); }
+  function staff(){
+   return request.auth != null && request.auth.token.email_verified == true
+    && request.auth.token.firebase.sign_in_provider == 'google.com'
+    && email().matches('^[a-z0-9._%+-]+@airasia[.]com$');
+  }
+  function owner(){ return staff() && get(/databases/$(database)/documents/tmSystem/owner).data.email == email(); }
+  function member(){ return /databases/$(database)/documents/tmUsers/$(email()); }
+  function enabled(){ return staff() && (!exists(member()) || get(member()).data.active == true); }
+  function scope(id){
+   return enabled() && exists(member()) && id in get(member()).data.centers
+    && 'View Training Need' in get(member()).data.permissions;
+  }
+  function can(id,p){ return owner() || (scope(id) && p in get(member()).data.permissions); }
+  function config(){return get(/databases/$(database)/documents/tmSystem/settings).data;}
+  match /tmSystem/settings {
+   allow get: if owner() || (enabled() && exists(member()) && 'View Training Need' in get(member()).data.permissions);
+   allow write: if owner();
+  }
+  match /tmUsers/{id}{
+   allow get: if owner() || (staff() && email()==id);
+   allow list,write: if owner();
+  }
+  match /tmInk/{uid}{
+   allow get,delete: if enabled() && request.auth.uid==uid;
+   allow create,update: if enabled() && request.auth.uid==uid && request.resource.data.ink is string
+    && request.resource.data.ink.size()<50000;
+  }
+  function participant(d){
+   return enabled() && d.stage in ['Prepared','Reviewed','Approved','Complete']
+     && email() in [d.contacts.PreparedEmail,d.contacts.ReviewedEmail,d.contacts.ApprovedEmail];
+  }
+  function signer(d){
+   return enabled() && d.stage in ['Prepared','Reviewed','Approved'] && email()==d.contacts[d.stage+'Email'];
+  }
+  function valid(c){
+   let ids=[c.PreparedEmail,c.ReviewedEmail,c.ApprovedEmail];
+   let pattern='^[a-z0-9._%+-]+@airasia[.]com$';
+   return ids.toSet().size()==3 && c.PreparedName.size()>0 && c.ReviewedName.size()>0 && c.ApprovedName.size()>0
+    && ids[0].matches(pattern) && ids[1].matches(pattern) && ids[2].matches(pattern);
+  }
+  function audit(id,n){
+   let path=/databases/$(database)/documents/tmEvents/$(n.event);
+   return !exists(path) && getAfter(path).data.code==id && getAfter(path).data.version==n.version;
+  }
+  function draft(id,d,n,fields){
+   return d.stage=='Draft' && n.stage=='Draft'
+    && fields.hasOnly(['positions','courses','contacts','imports','version','event'])
+    && (!fields.hasAny(['positions']) || can(id,'Manage positions'))
+    && (!fields.hasAny(['contacts','courses']) || can(id,'Edit draft'))
+    && (!fields.hasAny(['imports']) || owner())
+    && (can(id,'Edit draft') || can(id,'Manage positions'));
+  }
+  function route(id,d,n,fields){
+   return d.stage=='Draft' && n.stage=='Prepared' && can(id,'Submit to TMC')
+    && fields.hasOnly(['stage','round','reason','basics','revision','version','event'])
+    && valid(d.contacts) && n.round==d.round+1 && n.revision==config().revision && n.basics==config().basics;
+  }
+  function sign(d,n,fields){
+   let next={'Prepared':'Reviewed','Reviewed':'Approved','Approved':'Complete'};
+   return signer(d) && n.stage==next[d.stage] && fields.hasOnly(['signatures','stage','version','event'])
+    && n.signatures.diff(d.signatures).affectedKeys()==[d.stage].toSet()
+    && !(d.stage in d.signatures) && n.signatures[d.stage].email==email()
+    && n.signatures[d.stage].uid==request.auth.uid && n.signatures[d.stage].at==request.time
+    && n.signatures[d.stage].ink is string && n.signatures[d.stage].ink.size()>12 && n.signatures[d.stage].ink.size()<50000;
+  }
+  function reset(id,d,n,fields){
+   return d.stage!='Draft' && n.stage=='Draft' && (can(id,'Edit draft') || signer(d))
+    && fields.hasOnly(['signatures','stage','reason','revision','basics','version','event'])
+    && n.signatures=={} && n.reason.size()>0 && n.revision==0 && n.basics=='[]'
+    && getAfter(/databases/$(database)/documents/tmCenters/$(id)/history/$(n.event)).data==d;
+  }
+  match /tmCenters/{id}{
+   allow get: if owner() || scope(id) || participant(resource.data);
+   allow list: if owner();
+   allow create: if owner() && request.resource.data.stage=='Draft' && request.resource.data.signatures=={};
+   function change(d,n){
+    let fields=n.diff(d).affectedKeys();
+    return n.version==d.version+1 && audit(id,n)
+     && (draft(id,d,n,fields)||route(id,d,n,fields)||sign(d,n,fields)||reset(id,d,n,fields));
+   }
+   allow update: if enabled() && change(resource.data,request.resource.data);
+   match /history/{key}{
+    allow read: if owner();
+    allow create: if enabled() && getAfter(/databases/$(database)/documents/tmCenters/$(id)).data.event==key
+     && getAfter(/databases/$(database)/documents/tmCenters/$(id)).data.stage=='Draft'
+     && get(/databases/$(database)/documents/tmCenters/$(id)).data.stage!='Draft'
+     && request.resource.data==get(/databases/$(database)/documents/tmCenters/$(id)).data;
+   }
+  }
+  match /tmEvents/{key}{
+   allow read: if owner();
+   function event(e){
+    let path=/databases/$(database)/documents/tmCenters/$(e.code);
+    return getAfter(path).data.event==key && getAfter(path).data.version==e.version
+     && get(path).data.stage==e.before && getAfter(path).data.stage==e.after;
+   }
+   allow create: if enabled() && request.resource.data.actor==email() && request.resource.data.at==request.time
+    && (event(request.resource.data) || owner());
+  }
  }
 }

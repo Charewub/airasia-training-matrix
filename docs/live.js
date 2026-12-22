@@ -25,10 +25,9 @@ async function connect(){
  if(!firebaseConfig.projectId){$('#app button').disabled=true;statusText('Firebase configuration required. Contact Training Management Center.');return}
  try{
  const base='https://www.gstatic.com/firebasejs/13.5.1/'
- const [sdk,a,f]=await Promise.all(['app','auth','functions'].map(n=>import(base+'firebase-'+n+'.js')))
+ const [sdk,a,f]=await Promise.all(['app','auth','firestore'].map(n=>import(base+'firebase-'+n+'.js')))
  const app=sdk.initializeApp(firebaseConfig),auth=a.getAuth(app)
- const callable=f.httpsCallable(f.getFunctions(app,'asia-southeast1'),'training')
- api=async data=>(await callable(data)).data
+ api=sparkApi(f,f.getFirestore(app),auth)
  logout=async()=>{await queue;await a.signOut(auth);location.reload()}
  googleLogin=async()=>{
   try{const provider=new a.GoogleAuthProvider();provider.setCustomParameters({hd:'airasia.com',prompt:'select_account'})
@@ -39,7 +38,7 @@ async function connect(){
   if(user&&current.email.toLowerCase()!==user.email){location.reload();return}
   statusText('Loading workspace…')
   try{install(await api({op:'load'}))}
-  catch(e){await a.signOut(auth);login();statusText(message(e))}
+  catch(e){await a.signOut(auth);login();statusText(e.code==='permission-denied'?'Access denied. Check your assigned Cost Center or use the latest approval link.':message(e))}
  })
  }catch(e){statusText('Unable to connect to Firebase. '+message(e))}
 }

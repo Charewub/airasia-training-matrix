@@ -1,0 +1,65 @@
+const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing')
+const f=require('firebase/firestore'),assert=require('assert/strict'),spark=require('../docs/spark')
+const fs=require('fs')
+global.location={search:''}
+global.validContactEmail=v=>/@airasia\.com$/.test(v)
+global.validateContacts=()=>{}
+f.setLogLevel('silent')
+async function main(){
+const env=await initializeTestEnvironment({projectId:'demo-training',firestore:{rules:fs.readFileSync('firestore.rules','utf8'),host:'127.0.0.1',port:8787}})
+try{
+await env.clearFirestore()
+const email=n=>n+'@airasia.com'
+const profile={role:'Super Admin',email:email('owner'),permissions:[],active:true,centers:['*']}
+await env.withSecurityRulesDisabled(async c=>{
+ const db=c.firestore()
+ await f.setDoc(f.doc(db,'tmSystem/owner'),{email:profile.email})
+ await f.setDoc(f.doc(db,'tmUsers/'+profile.email),profile)
+})
+const actor=(n,verified=true)=>{
+ const db=env.authenticatedContext(n,{email:email(n),email_verified:verified,firebase:{sign_in_provider:'google.com'}}).firestore()
+ return {db,api:spark(f,db,{currentUser:{email:email(n),uid:n,emailVerified:true}})}
+}
+const owner=actor('owner'),admin=actor('dept'),a=actor('a'),b=actor('b'),c=actor('c'),other=actor('other')
+const load=u=>u.api({op:'load'})
+global.user=(await load(owner)).user
+const code='111'
+await owner.api({op:'initialize',version:0,payload:[{code,name:'One',positions:['A']},{code:'222',name:'Two',positions:['B']}]})
+const access={email:email('dept'),role:'Department Admin',active:true,centers:[code],permissions:['View Training Need','Edit draft','Submit to TMC','Manage positions']}
+await owner.api({op:'users',version:1,payload:[access]})
+await owner.api({op:'basics',version:2,payload:[{active:true,name:'Orientation'}]})
+global.user=(await load(admin)).user
+const data=(await load(admin)).centers[0]
+assert.equal(data.center.code,code)
+const contacts={}
+for(const [i,r] of ['Prepared','Reviewed','Approved'].entries()){contacts[r+'Name']=r;contacts[r+'Email']=email('abc'[i])}
+const call=(who,op,version,payload={})=>who.api({op,code,version,revision:1,payload})
+const writable={center:data.center,courses:[],contacts}
+await call(admin,'save',0,writable)
+await assert.rejects(call(admin,'save',0,writable))
+await assertFails(f.getDoc(f.doc(admin.db,'tmCenters/222')))
+await assertFails(f.getDoc(f.doc(actor('dept',false).db,'tmCenters/111')))
+await assertFails(f.getDoc(f.doc(env.unauthenticatedContext().firestore(),'tmCenters/111')))
+await assertFails(f.setDoc(f.doc(admin.db,'tmUsers/'+email('dept')),profile))
+await call(admin,'route',1)
+location.search='?cc=111'
+await assert.rejects(load(other))
+await load(a)
+const pen={remember:true,ink:[[[1,2],[3,4],[5,6]]]}
+await assert.rejects(call(b,'sign',2,pen))
+await assert.rejects(call(admin,'save',2,writable))
+await call(a,'sign',2,pen)
+assert.deepEqual((await load(a)).ink,pen.ink)
+await assertFails(f.getDoc(f.doc(b.db,'tmInk/a')))
+await call(b,'sign',3,pen)
+await call(c,'sign',4,pen)
+assert.equal((await load(admin)).centers[0].stage,'Complete')
+await call(admin,'reopen',5,{reason:'Revise'})
+await assert.rejects(load(a))
+await call(admin,'route',6)
+await call(a,'return',7,{reason:'Return'})
+assert.equal((await load(owner)).audit.length,11)
+console.log('PASS access isolation, version conflict, three signers, lock, personal ink, archive, reopen, return, audit')
+}finally{await env.cleanup()}
+}
+main().catch(e=>{console.error(e.message.slice(0,1100));process.exitCode=1})

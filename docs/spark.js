@@ -1,0 +1,120 @@
+/* Firestore adapter. Access is enforced by firestore.rules. */
+function sparkApi(f,db,auth){
+ const ref=(...p)=>f.doc(db,...p)
+ const list=async path=>(await f.getDocsFromServer(f.collection(db,path))).docs
+ const get=async r=>(await f.getDocFromServer(r)).data()
+ const check=(ok,msg)=>{if(!ok)throw Error(msg)}
+ const fresh=(a,b)=>check(a===b,'This version has changed. Reload before continuing.')
+ const pack=JSON.stringify
+ const lower=v=>String(v||'').trim().toLowerCase()
+ const config=ref('tmSystem','settings')
+ const centerRef=id=>ref('tmCenters',id)
+ const roles=['Prepared','Reviewed','Approved']
+ function decode(s){
+  const x=s.data(),id=s.id
+  const positions=JSON.parse(x.positions),courses=JSON.parse(x.courses)
+  const ids=new Set()
+  for(const item of [...positions,...courses]){
+   check(typeof item.id==='string'&&/^[a-zA-Z0-9-]+$/.test(item.id)&&!ids.has(item.id),'Invalid record ID in '+id)
+   ids.add(item.id)
+  }
+  for(const c of courses){
+   check(c.cc===id&&typeof c.name==='string'&&Number.isFinite(c.duration)&&
+    (c.interval===''||Number.isInteger(c.interval))&&!c.central,'Invalid course in '+id)
+   delete c.readonly;delete c.existing
+  }
+  const signatures={}
+  for(const [role,sig] of Object.entries(x.signatures)){
+   signatures[role]={email:sig.email,at:sig.at.toDate().toISOString(),ink:JSON.parse(sig.ink)}
+  }
+  return {...x,center:{code:id,name:x.name,positions},courses,imports:JSON.parse(x.imports)||undefined,signatures,
+   basics:x.stage==='Draft'?undefined:JSON.parse(x.basics),revision:x.stage==='Draft'?undefined:x.revision}
+ }
+ async function read(email,uid){
+  const profile=await get(ref('tmUsers',email))
+  check(!profile||profile.active,'Account disabled.')
+  const admin=profile?.role==='Super Admin'
+  const assigned=admin?[]:(profile?.centers||[])
+  const link=new URLSearchParams(location.search).get('cc')
+  const ids=new Set(assigned)
+  if(link&&/^\d{3,6}$/.test(link))ids.add(link)
+  check(admin||ids.size,'Open the link supplied by your department or request access from TMC.')
+  const settings=admin||assigned.length?await get(config):null
+  const docs=admin?await list('tmCenters'):await Promise.all([...ids].map(id=>f.getDocFromServer(centerRef(id))))
+  const centers=docs.filter(d=>d.exists()).map(decode).sort((a,b)=>a.center.code.localeCompare(b.center.code))
+  const users=admin?(await list('tmUsers')).map(s=>s.data()):[]
+  const logs=admin?(await f.getDocsFromServer(f.query(f.collection(db,'tmEvents'),f.orderBy('at','desc'),f.limit(150)))).docs:[]
+  const ink=await get(ref('tmInk',uid))
+  return {centers,users,user:{...(profile||{email,role:'Reviewer',active:true,permissions:[]}),assigned,centers:centers.map(d=>d.center.code)},
+   audit:logs.map(s=>{const e=s.data();return {actor:e.actor,cc:e.code,at:e.at.toDate().toISOString(),action:e.before===e.after?'Update':e.before+' → '+e.after,details:'v'+e.version}}),
+   version:settings?.version||0,revision:settings?.revision||0,basics:JSON.parse(settings?.basics||'[]'),ink:ink?JSON.parse(ink.ink):null}
+ }
+ return async ({op,code,version,revision,payload})=>{
+  const who=auth.currentUser,email=lower(who?.email)
+  check(who?.emailVerified&&validContactEmail(email),'Use a verified @airasia.com Google account.')
+  if(op==='load')return read(email,who.uid)
+  const event=f.doc(f.collection(db,'tmEvents'))
+  return f.runTransaction(db,async tx=>{
+   if(['users','basics','initialize'].includes(op)){
+    const prev=(await tx.get(config)).data()||{version:0,revision:0,basics:'[]'}
+    fresh(prev.version,version)
+    if(op==='initialize'){
+     check(!prev.initialized&&payload.length>0&&payload.length<=200,'Check registry or refresh.')
+     for(const c of payload){
+      check(/^\d{3,6}$/.test(c.code)&&c.positions.length,'Invalid registry.')
+      const positions=c.positions.map((title,i)=>({id:c.code+'-'+i,title,active:true}))
+      tx.set(centerRef(c.code),{name:c.name,positions:pack(positions),courses:'[]',imports:'null',contacts:{},stage:'Draft',version:0,round:0,reason:'',signatures:{},revision:0,basics:'[]',event:''})
+     }
+     prev.initialized=true
+    }else if(op==='users'){
+     for(const u of payload){
+      if(u.email===email)continue
+      check(validContactEmail(u.email)&&u.role!=='Super Admin'&&u.centers.every(c=>/^\d{3,6}$/.test(c))&&u.permissions.includes('View Training Need'),'Check email, permissions and centers.')
+      tx.set(ref('tmUsers',u.email),u)
+     }
+    }else{prev.basics=pack(payload);prev.revision++}
+    tx.set(config,{...prev,version:version+1})
+    tx.set(event,{at:f.serverTimestamp(),actor:email,code:'system',version:version+1,before:'Settings',after:op})
+    return version+1
+   }
+   const r=centerRef(code),d=(await tx.get(r)).data()
+   fresh(d.version,version)
+   const delta={version:version+1,event:event.id}
+   if(op==='save'){
+    validateContacts(payload.contacts)
+    const contacts={...payload.contacts}
+    for(const role of roles)if(contacts[role+'Email'])contacts[role+'Email']=lower(contacts[role+'Email'])
+    if(canFor(code,'Edit draft'))Object.assign(delta,{courses:pack(payload.courses),contacts})
+    if(canFor(code,'Manage positions'))delta.positions=pack(payload.center.positions)
+    if(user.role==='Super Admin')delta.imports=pack(payload.imports||null)
+   }else if(op==='route'){
+    const s=(await tx.get(config)).data()
+    fresh(s.revision,revision)
+    validateRoute(decode({id:code,data:()=>d}),JSON.parse(s.basics))
+    Object.assign(delta,{stage:'Prepared',round:d.round+1,reason:'',basics:s.basics,revision:s.revision})
+   }else if(op==='sign'){
+    const ink=pack(payload.ink)
+    check(ink.length<50000,'Please draw a shorter signature.')
+    const signature={email,uid:who.uid,at:f.serverTimestamp(),ink}
+    delta.signatures={...d.signatures,[d.stage]:signature}
+    delta.stage=roles[roles.indexOf(d.stage)+1]||'Complete'
+    if(payload.remember)tx.set(ref('tmInk',who.uid),{ink})
+   }else if(op==='return'||op==='reopen'){
+    tx.set(ref('tmCenters',code,'history',event.id),d)
+    Object.assign(delta,{stage:'Draft',signatures:{},reason:payload.reason.trim(),revision:0,basics:'[]'})
+   }else throw Error('Unknown operation.')
+   tx.update(r,delta)
+   tx.set(event,{actor:email,at:f.serverTimestamp(),code,version:delta.version,before:d.stage,after:delta.stage||d.stage})
+   return delta.version
+  })
+ }
+ function canFor(code,p){return user.role==='Super Admin'||user.assigned.includes(code)&&user.permissions.includes(p)}
+ function validateRoute(d,basics){
+  const contacts=d.contacts
+  check(roles.every(r=>contacts[r+'Name']?.trim()&&validContactEmail(contacts[r+'Email']))&&new Set(roles.map(r=>lower(contacts[r+'Email']))).size===3,'Set three distinct company emails and names in Edit Matrix.')
+  const positions=d.center.positions.filter(p=>p.active)
+  check(positions.length&&(d.courses.length||basics.some(c=>c.active)),'Add courses and positions first.')
+  for(const c of d.courses)check(![c.category,c.phase,c.recurrence,c.test,c.delivery,c.unit].includes('Pending')&&positions.every(p=>['Required','Not required'].includes(c.positions[p.id]))&&(c.recurrence==='Periodic'?c.interval>0:!c.interval)&&(c.recurrence!=='Event-based'||c.remark?.trim()),'Check assignments and conditions for '+c.name)
+ }
+}
+if(typeof module!=='undefined')module.exports=sparkApi
