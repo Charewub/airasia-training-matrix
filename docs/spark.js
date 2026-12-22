@@ -69,7 +69,7 @@ function sparkApi(f,db,auth){
     }else if(op==='users'){
      for(const u of payload){
       if(u.email===email)continue
-      check(validContactEmail(u.email)&&u.role!=='Super Admin'&&u.centers.every(c=>/^\d{3,6}$/.test(c))&&u.permissions.includes('View Training Need'),'Check email, permissions and centers.')
+      check(validContactEmail(u.email)&&(u.role==='Super Admin'?u.centers.length===1&&u.centers[0]==='*':u.centers.length>0&&u.centers.every(c=>/^\d{3,6}$/.test(c))&&u.permissions.includes('View Training Need')),'Check email, permissions and centers.')
       tx.set(ref('tmUsers',u.email),u)
      }
     }else{prev.basics=pack(payload);prev.revision++}
@@ -86,7 +86,7 @@ function sparkApi(f,db,auth){
     for(const role of roles)if(contacts[role+'Email'])contacts[role+'Email']=lower(contacts[role+'Email'])
     if(canFor(code,'Edit draft'))Object.assign(delta,{courses:pack(payload.courses),contacts})
     if(canFor(code,'Manage positions'))delta.positions=pack(payload.center.positions)
-    if(user.role==='Super Admin')delta.imports=pack(payload.imports||null)
+    if(user.role==='Super Admin'||(user.role==='Department Admin'&&canFor(code,'Edit draft')))delta.imports=pack(payload.imports||null)
    }else if(op==='route'){
     const s=(await tx.get(config)).data()
     fresh(s.revision,revision)

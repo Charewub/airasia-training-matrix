@@ -7,22 +7,27 @@ service cloud.firestore {
     && request.auth.token.firebase.sign_in_provider == 'google.com'
     && email().matches('^[a-z0-9._%+-]+@airasia[.]com$');
   }
-  function owner(){ return staff() && get(/databases/$(database)/documents/tmSystem/owner).data.email == email(); }
+  function superAdmin(){ return staff() && exists(member()) && get(member()).data.active == true && get(member()).data.role=='Super Admin'; }
   function member(){ return /databases/$(database)/documents/tmUsers/$(email()); }
   function enabled(){ return staff() && (!exists(member()) || get(member()).data.active == true); }
   function scope(id){
    return enabled() && exists(member()) && id in get(member()).data.centers
     && 'View Training Need' in get(member()).data.permissions;
   }
-  function can(id,p){ return owner() || (scope(id) && p in get(member()).data.permissions); }
+  function can(id,p){ return superAdmin() || (scope(id) && p in get(member()).data.permissions); }
   function config(){return get(/databases/$(database)/documents/tmSystem/settings).data;}
   match /tmSystem/settings {
-   allow get: if owner() || (enabled() && exists(member()) && 'View Training Need' in get(member()).data.permissions);
-   allow write: if owner();
+   allow get: if superAdmin() || (enabled() && exists(member()) && 'View Training Need' in get(member()).data.permissions);
+   allow write: if superAdmin();
   }
   match /tmUsers/{id}{
-   allow get: if owner() || (staff() && email()==id);
-   allow list,write: if owner();
+   allow get: if superAdmin() || (staff() && email()==id);
+   allow list: if superAdmin();
+   allow create,update: if superAdmin() && id!=email() && request.resource.data.email==id
+    && id.matches('^[a-z0-9._%+-]+@airasia[.]com$') && request.resource.data.active is bool
+    && request.resource.data.permissions is list && request.resource.data.centers is list
+    && (request.resource.data.role=='Super Admin' ? request.resource.data.centers==['*']
+      : request.resource.data.role in ['Department Admin','Reviewer','Viewer'] && !('*' in request.resource.data.centers));
   }
   match /tmInk/{uid}{
    allow get,delete: if enabled() && request.auth.uid==uid;
@@ -51,7 +56,7 @@ service cloud.firestore {
     && fields.hasOnly(['positions','courses','contacts','imports','version','event'])
     && (!fields.hasAny(['positions']) || can(id,'Manage positions'))
     && (!fields.hasAny(['contacts','courses']) || can(id,'Edit draft'))
-    && (!fields.hasAny(['imports']) || owner())
+    && (!fields.hasAny(['imports']) || superAdmin() || (can(id,'Edit draft') && get(member()).data.role=='Department Admin'))
     && (can(id,'Edit draft') || can(id,'Manage positions'));
   }
   function route(id,d,n,fields){
@@ -74,9 +79,9 @@ service cloud.firestore {
     && getAfter(/databases/$(database)/documents/tmCenters/$(id)/history/$(n.event)).data==d;
   }
   match /tmCenters/{id}{
-   allow get: if owner() || scope(id) || participant(resource.data);
-   allow list: if owner();
-   allow create: if owner() && request.resource.data.stage=='Draft' && request.resource.data.signatures=={};
+   allow get: if superAdmin() || scope(id) || participant(resource.data);
+   allow list: if superAdmin();
+   allow create: if superAdmin() && request.resource.data.stage=='Draft' && request.resource.data.signatures=={};
    function change(d,n){
     let fields=n.diff(d).affectedKeys();
     return n.version==d.version+1 && audit(id,n)
@@ -84,7 +89,7 @@ service cloud.firestore {
    }
    allow update: if enabled() && change(resource.data,request.resource.data);
    match /history/{key}{
-    allow read: if owner();
+    allow read: if superAdmin();
     allow create: if enabled() && getAfter(/databases/$(database)/documents/tmCenters/$(id)).data.event==key
      && getAfter(/databases/$(database)/documents/tmCenters/$(id)).data.stage=='Draft'
      && get(/databases/$(database)/documents/tmCenters/$(id)).data.stage!='Draft'
@@ -92,14 +97,14 @@ service cloud.firestore {
    }
   }
   match /tmEvents/{key}{
-   allow read: if owner();
+   allow read: if superAdmin();
    function event(e){
     let path=/databases/$(database)/documents/tmCenters/$(e.code);
     return getAfter(path).data.event==key && getAfter(path).data.version==e.version
      && get(path).data.stage==e.before && getAfter(path).data.stage==e.after;
    }
    allow create: if enabled() && request.resource.data.actor==email() && request.resource.data.at==request.time
-    && (event(request.resource.data) || owner());
+    && (event(request.resource.data) || superAdmin());
   }
  }
 }

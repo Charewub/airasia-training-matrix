@@ -9,7 +9,7 @@ function validateContacts(c){for(const r of roles)if(c[r+'Email']&&!validContact
 function install(data){
  records=Object.fromEntries(data.centers.map(d=>[d.center.code,d]))
  settingsVersion=data.version;centralVersion=data.revision;savedInk=data.ink
- user=data.user;OWNER=data.users.find(u=>u.role==='Super Admin')?.email||''
+ user=data.user;OWNER=user.email
  state={users:data.users,centers:data.centers.map(d=>d.center),courses:data.centers.flatMap(d=>d.courses),audit:data.audit,basics:data.basics,basicRevision:data.revision,contacts:{},stages:{},imports:{}}
  for(const [id,d] of Object.entries(records)){
   state.contacts[id]=d.contacts;state.stages[id]=d.stage==='Draft'?'Draft':'Submitted'

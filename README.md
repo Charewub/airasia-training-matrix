@@ -4,9 +4,9 @@ The website in docs uses Google sign-in and Cloud Firestore on Spark. Publish ma
 
 ## Access
 
-The project administrator provisions tmSystem/owner and a matching tmUsers record through the privileged console. Client access to the owner record is denied. Keep private registry files and service account credentials out of Git. Only verified Google accounts on the company domain can access assigned data.
+The project administrator provisions the first active Super Admin in tmUsers through the privileged console. Client access to the owner record is denied. Keep private registry files and service account credentials out of Git. Only verified Google accounts on the company domain can access assigned data.
 
-Open Users & Access to assign Cost Centers. Include View Training Need in every role. Edit draft covers course details and assignments. Manage positions covers the roster. Submit to TMC lets a department start an approval round. Only the owner manages central requirements, users and Excel imports.
+Open Users & Access to assign Cost Centers. Include View Training Need in every role. Edit draft covers course details and assignments. Manage positions covers the roster. Submit to TMC lets a department start an approval round. Active Super Admins manage central requirements and other users, including backup Super Admins. Test the backup login before deactivating a departing administrator. Department Admins with Edit draft can import the selected assigned draft. Roster changes require Manage positions.
 
 ## Workflow
 

@@ -59,6 +59,21 @@ await assert.rejects(load(a))
 await call(admin,'route',6)
 await call(a,'return',7,{reason:'Return'})
 assert.equal((await load(owner)).audit.length,11)
+const imported={...writable,imports:{requests:[],at:'now'}}
+global.user=(await load(admin)).user
+await call(admin,'save',8,imported)
+assert.equal((await load(admin)).centers[0].imports.at,'now')
+await assert.rejects(admin.api({op:'save',code:'222',version:0,payload:imported}))
+await assertFails(f.setDoc(f.doc(admin.db,'tmUsers/'+access.email),{...profile,email:access.email}))
+const backup={...profile,email:email('other')}
+await owner.api({op:'users',version:3,payload:[backup]})
+assert.equal((await load(other)).centers.length,2)
+await assertFails(f.updateDoc(f.doc(other.db,'tmUsers/'+backup.email),{active:false}))
+await other.api({op:'users',version:4,payload:[{...profile,active:false}]})
+await assert.rejects(load(owner))
+await other.api({op:'users',version:5,payload:[{...profile,email:email('next')}]})
+assert.equal((await load(actor('next'))).centers.length,2)
+console.log('PASS backup succession, self protection, department imports')
 console.log('PASS access isolation, version conflict, three signers, lock, personal ink, archive, reopen, return, audit')
 }finally{await env.cleanup()}
 }

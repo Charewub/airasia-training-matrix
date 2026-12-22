@@ -47,6 +47,7 @@ async function readTemplate(file){
 }
 const cleanCell=x=>String(x??'').trim().replace(/\s+/g,' ')
 function parseTraining(rows,code){
+ if(!mayImport(code))throw Error('Select the matching assigned Cost Center in Draft before importing.')
  const target=state.centers.find(c=>c.code===code)
  if(!target||cleanCell(rows[0]?.[0]).match(/\bCC\s*(\d+)\b/i)?.[1]!==code)throw Error('Unknown or conflicting Cost Center.')
  const start=rows.findIndex(r=>cleanCell(r?.[0])==='Course name'),head=rows[start]
@@ -122,14 +123,17 @@ function reviewNotes(list,requests){
 const beforeImportPage=coursesPage
 coursesPage=function(){
  let html=beforeImportPage()
- if(user.role==='Super Admin')html=html.replace('<span class="searchresult">',button('Import Excel','import-xlsx')+'<span class="searchresult">')
+ if(mayImport(cc))html=html.replace('<span class="searchresult">',button('Import Excel','import-xlsx')+'<span class="searchresult">')
  const notes=reviewNotes(state.courses.filter(c=>c.cc===cc),state.imports?.[cc]?.requests||[])
  return html.replace('<div class="panel"><div class="toolbar">',()=>notes+'<div class="panel"><div class="toolbar">')
+}
+function mayImport(code){
+ return user?.role==='Super Admin'||(user?.role==='Department Admin'&&cc===code&&state.stages[code]==='Draft'&&can('Edit draft'))
 }
 let staging=null
 document.addEventListener('click',e=>{
  const action=e.target.closest('[data-action]')?.dataset.action
- if(user?.role!=='Super Admin')return
+ if(!user||!mayImport(cc))return
  if(action==='import-xlsx'){
   staging=null
   modal('<h2>Import Excel</h2><p>Select a completed Training Need workbook. The template sheet determines the Cost Center.</p><input id="training-file" type="file" accept=".xlsx"><div id="training-check" style="max-height:42vh;overflow:auto" role="status"></div>',button('Import draft','commit-import','primary','disabled'))
@@ -142,6 +146,7 @@ document.addEventListener('click',e=>{
     const pack=await readTemplate(file)
     if(input.files[0]!==file||!input.isConnected)return
     const {code,courses,count,requests}=pack
+    if(!can('Manage positions')&&(pack.added.length||pack.missing.length||pack.reactivate.length))throw Error('Position changes require Manage positions access.')
     if(state.stages[code]==='Submitted')throw Error('Reopen the submitted draft for CC '+code+' first.')
     const old=state.courses.filter(c=>c.cc===code).length
     out.innerHTML=`<h3>${esc(code)} · ${esc(state.centers.find(c=>c.code===code).name)}</h3><p>${courses.length} courses · ${count} positions · ${courses.reduce((n,c)=>n+Object.values(c.positions).filter(x=>x==='Required').length,0)} Required</p>${positionReview(pack)}${reviewNotes(courses,requests)}<p>Replaces ${old} courses, contacts and requests for CC ${esc(code)} only.</p>`
@@ -160,7 +165,7 @@ document.addEventListener('click',e=>{
    }catch(err){if(input.files[0]===file)out.textContent=err.message}
   }
  }
- if(action==='commit-import'&&staging&&state.stages[staging.code]!=='Submitted'){
+ if(action==='commit-import'&&staging&&mayImport(staging.code)&&state.stages[staging.code]!=='Submitted'){
   const prev=state
   try{
    state=structuredClone(prev);installTraining(staging)
