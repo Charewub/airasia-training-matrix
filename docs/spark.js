@@ -127,6 +127,7 @@ function sparkApi(f,db,auth){
  function validateRoute(d,basics){
   const contacts=d.contacts
   check(roles.every(r=>contacts[r+'Name']?.trim()&&validContactEmail(contacts[r+'Email']))&&new Set(roles.map(r=>lower(contacts[r+'Email']))).size===3,'Set three distinct company emails and names in Edit Matrix.')
+  for(const c of basics.filter(x=>x.active))check(c.recurrence==='Periodic'?Number.isInteger(c.interval)&&c.interval>0:!c.interval&&(c.recurrence!=='Event-based'||c.remark?.trim()),'Check company requirement: '+c.name)
   const positions=d.center.positions.filter(p=>p.active)
   check(positions.length&&(d.courses.length||basics.some(c=>c.active)),'Add courses and positions first.')
   for(const c of d.courses)check(![c.category,c.phase,c.recurrence,c.test,c.delivery,c.unit].includes('Pending')&&positions.every(p=>['Required','Not required'].includes(c.positions[p.id]))&&(c.recurrence==='Periodic'?c.interval>0:!c.interval)&&(c.recurrence!=='Event-based'||c.remark?.trim()),'Check assignments and conditions for '+c.name)

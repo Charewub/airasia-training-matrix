@@ -18,7 +18,7 @@ function install(data){
  }
  const link=new URLSearchParams(location.search).get('cc')
  if(link&&Object.hasOwn(records,link)){cc=link;page='matrix'}
- else if(link&&data.centers.length){alert('This Cost Center is not assigned to your account.');cc=user.centers[0]}
+ else if(link&&data.centers.length){showNotice('This Cost Center is not assigned to your account.');cc=user.centers[0]}
  else if(!records[cc])cc=user.centers[0]||''
  render()
 }
@@ -44,6 +44,7 @@ async function connect(){
  }catch(e){statusText('Unable to connect to Firebase. '+message(e))}
 }
 function persist(op){
+ if(op==='save')for(const c of state.courses)if(c.cc===cc&&['One-time','Event-based'].includes(c.recurrence))c.interval=''
  const code=cc
  const payload=structuredClone(op==='users'?state.users:op==='basics'?state.basics:{
   center:center(),courses:state.courses.filter(c=>c.cc===code),contacts:state.contacts[code]||{},imports:state.imports[code]})
@@ -83,17 +84,26 @@ function signMark(r){
  const s=records[cc]?.signatures?.[r]
  return s?`<div class="ink">${inkSvg(s.ink)}<small>${esc(flowDate(s.at))}</small></div>`:''
 }
-function routeMatrix(){
- if(conflicts(matrixCourses()).length){toast('Resolve interval and event conditions before approval.');return}
- if(!confirm('Lock this revision and allow the assigned Prepared, Reviewed and Approved accounts to sign in order? Share the link manually.'))return
- changeStage('route')
+async function routeMatrix(){
+ if(changing||fault)return
+ const issues=conflicts(matrixCourses())
+ if(issues.length)return reviewCourses(issues)
+ const people=state.contacts[cc]||{}
+ const emails=roles.map(r=>String(people[r+'Email']||'').trim().toLowerCase())
+ if(roles.some((r,i)=>!people[r+'Name']?.trim()||!validContactEmail(emails[i]))||new Set(emails).size!==3){
+  if(await askUser('Enter three names and three distinct @airasia.com addresses for Prepared, Reviewed and Approved.', 'Check signing contacts',can('Edit draft')?'Edit contacts':'OK')&&can('Edit draft')){
+   page='matrix';editingCenter=cc;render();$('[data-action="edit-contact"]')?.click()
+  }
+  return
+ }
+ if(await askUser('Lock the current revision for CC '+cc+' and collect signatures in order. Share the link with the three signers.', 'Start approval?', 'Start approval'))changeStage('route')
 }
 let changing=false
 async function changeStage(op,payload={}){
  if(changing)return
  const code=cc
  if(op==='return'||op==='reopen'){
-  const reason=prompt('Reason for reopening this matrix. Existing signatures will stay in revision history.')
+  const reason=await askUser('Existing signatures will stay in revision history.',op==='return'?'Return for changes':'Reopen draft','Continue',true)
   if(!reason?.trim())return
   payload={reason}
  }
@@ -104,7 +114,7 @@ async function changeStage(op,payload={}){
   await queue;if(fault)return
   await api({op,code,version:records[code]?.version??settingsVersion,revision:centralVersion,payload})
   location.replace(location.pathname+'?cc='+encodeURIComponent(code)+'&v='+Date.now())
- }catch(e){alert(message(e));changing=false;$('#app').inert=false;dialog.inert=false}
+ }catch(e){showNotice(message(e));changing=false;$('#app').inert=false;dialog.inert=false}
 }
 function signatureDialog(){
  const role=records[cc].stage
@@ -129,7 +139,7 @@ function signatureDialog(){
  $('[data-action="clear-ink"]').onclick=()=>{lines=[];draw()}
  if(savedInk)$('[data-action="use-ink"]').onclick=()=>{lines=structuredClone(savedInk);draw()}
  $('[data-action="confirm-ink"]').onclick=()=>{
-  if(!lines.some(l=>l.length>2)){alert('Please draw a signature.');return}
+  if(!lines.some(l=>l.length>2)){showNotice('Please draw a signature.');return}
   changeStage('sign',{ink:lines,remember:$('#remember').checked})
  }
 }
@@ -139,14 +149,75 @@ document.addEventListener('click',async e=>{
  if(action==='send-back')changeStage('return')
  if(action==='share-link'){
   const url=location.origin+location.pathname+'?cc='+encodeURIComponent(cc)
-  try{await navigator.clipboard.writeText(url);toast('Link copied. Share with the assigned signers.')}catch{prompt('Copy link',url)}
+  try{await navigator.clipboard.writeText(url);toast('Link copied. Share with the assigned signers.')}catch{askUser(url,'Copy link','Done')}
  }
 })
 document.addEventListener('change',async e=>{
  if(e.target.id==='registry'&&e.target.files[0]){
-  try{const payload=JSON.parse(await e.target.files[0].text());await api({op:'initialize',version:settingsVersion,payload});location.reload()}catch(err){alert(message(err))}
+  try{const payload=JSON.parse(await e.target.files[0].text());await api({op:'initialize',version:settingsVersion,payload});location.reload()}catch(err){showNotice(message(err))}
  }
 })
 $('#app button').disabled=true
 connect()
 
+
+function askUser(message,title='Confirm changes',action='Continue',reason=false){
+ return new Promise(resolve=>{
+  const box=document.createElement('dialog')
+  box.className='tm-notice'
+  box.setAttribute('aria-label',title)
+  box.innerHTML='<form method="dialog"><div class="dialog-body"><div class="tm-symbol">i</div><h2>'+esc(title)+'</h2><p>'+esc(message)+'</p>'+
+   (reason?'<label>Reason<textarea required maxlength="500" autofocus></textarea></label>':'')+
+   '</div><div class="dialogfooter">'+(action==='OK'?'':'<button value="cancel" formnovalidate>Cancel</button>')+'<button class="primary" value="yes">'+esc(action)+'</button></div></form>'
+  document.body.append(box)
+  if(reason)box.querySelector('textarea').oninput=e=>e.target.setCustomValidity(e.target.value.trim()?'':'Enter a reason.')
+  box.onclose=()=>{const answer=box.returnValue==='yes';resolve(answer&&reason?box.querySelector('textarea').value.trim():answer);box.remove()}
+  box.showModal()
+ })
+}
+function showNotice(message){return askUser(message,'Training Matrix','OK')}
+function reviewCourses(issues){
+ const editable=can('Edit draft')&&state.stages[cc]==='Draft'
+ const box=$('#modal')
+ const cards=issues.map((c,i)=>{
+  const month=c.recurrence==='Periodic'
+  const field=month?'<input type="number" min="1" step="1" placeholder="Months" inputmode="numeric">':'<textarea placeholder="Describe the event that triggers training"></textarea>'
+  return '<section class="tm-issue"><div><small>'+esc(c.phase)+' · '+esc(c.recurrence)+(c.sourceRow?' · Excel row '+esc(c.sourceRow):'')+'</small><strong>'+esc(c.name)+'</strong><span>'+(month?'Enter a positive whole number of months.':'Add the event trigger in Conditions / Remark.')+'</span></div>'+
+  (editable&&!c.central?'<label>'+(month?'Interval (Months)':'Conditions / Remark')+field+'</label><button class="tm-edit" data-fix="'+i+'">Edit</button>':'<strong>Contact '+(c.central?'TMC':'your Department Admin')+'</strong>')+'</section>'
+ }).join('')
+ modal('<div class="tm-review"><small>CC '+esc(cc)+' &nbsp; / &nbsp; APPROVAL CHECK</small><h2>'+issues.length+' course'+(issues.length===1?' needs':'s need')+' attention</h2><p>Review all flagged courses before starting approval. You can save corrections in batches.</p></div><div class="tm-list">'+cards+'</div>',
+ '<span id="tm-count" role="status"></span>'+(editable&&issues.some(c=>!c.central)?'<button id="tm-fix" class="primary" disabled>Save corrections</button>':''))
+ const rows=[...box.querySelectorAll('.tm-issue')]
+ const save=box.querySelector('#tm-fix')
+ if(!save)return
+ const changes=new Map()
+ rows.forEach((row,i)=>{
+  const field=row.querySelector('input,textarea')
+  if(!field)return
+  const month=field.type==='number'
+  field.setAttribute('aria-invalid','true')
+  row.querySelector('button').onclick=()=>field.focus()
+  field.oninput=()=>{
+   const value=month?field.valueAsNumber:field.value.trim()
+   const valid=month?Number.isSafeInteger(value)&&value>0:!!value
+   field.setAttribute('aria-invalid',String(!valid))
+   row.classList.toggle('ready',valid)
+   if(valid)changes.set(i,value);else changes.delete(i)
+   row.classList.toggle('bad',!valid&&(field.validity.badInput||!!field.value))
+   save.disabled=!changes.size||!!box.querySelector('.bad')
+   $('#tm-count').textContent=changes.size+' of '+issues.length+' ready'
+  }
+ })
+ save.onclick=async()=>{
+  if(!changes.size||save.disabled)return
+  save.disabled=true
+  for(const [i,value] of changes){
+   const c=issues[i]
+   if(c.recurrence==='Periodic')c.interval=value
+   else c.remark=value
+  }
+  box.close();persist('save');render()
+  await queue
+  if(!fault)toast('Saved to Firebase · '+(issues.length-changes.size)+' remaining')
+ }
+}

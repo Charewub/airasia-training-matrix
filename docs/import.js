@@ -76,11 +76,11 @@ function parseTraining(rows,code){
   check(['Initial','Recurrent','Refresher','Conversion','OJT','Other'].includes(phase),'Check Phase')
   check(Number.isFinite(+duration)&&+duration>0&&['Hours','Days','Sectors'].includes(unit),'Check Duration and Unit')
   check(['One-time','Periodic','Event-based'].includes(recurrence),'Check Recurrence / Remark')
-  check(!interval||Number.isInteger(+interval)&&+interval>0,'Check Interval (Months)')
+  check(recurrence!=='Periodic'||!interval||Number.isInteger(+interval)&&+interval>0,'Check Interval (Months)')
   check(['On-site','eLearning','CBT','Blended','Flight','Other'].includes(delivery)&&['Yes','No'].includes(test),'Check Delivery / Test')
   check(!row.some((v,j)=>j>=10&&cleanCell(v)&&!cleanCell(head[j])),'Missing Position Title above a selection');const selections={}
   for(const [id,j] of cols){const value=cleanCell(row[j]);check(['Required','Not required'].includes(value),'Check '+head[j]);selections[id]=value}
-  courses.push({id:uid(),cc:code,name,category,phase,duration:+duration,unit,recurrence,interval:interval?+interval:'',delivery,test,remark,positions:selections,sourceRow:i+1,rawName:row[0]})
+  courses.push({id:uid(),cc:code,name,category,phase,duration:+duration,unit,recurrence,interval:recurrence==='Periodic'&&interval?+interval:'',delivery,test,remark,positions:selections,sourceRow:i+1,rawName:row[0]})
  }
  if(!courses.length)throw Error('No courses found in 02_Template_'+code)
  for(const role of ['Prepared','Reviewed','Approved']){
@@ -113,7 +113,7 @@ function installTraining(pack){
  ;(state.imports??={})[code]={requests,at:new Date().toISOString()}
  state.stages[code]='Draft'
 }
-function conflicts(list){return list.filter(c=>c.recurrence==='Periodic'?!c.interval:c.interval||(c.recurrence==='Event-based'&&!cleanCell(c.remark)))}
+function conflicts(list){return list.filter(c=>c.recurrence==='Periodic'?!(Number.isInteger(c.interval)&&c.interval>0):(c.recurrence==='Event-based'&&!cleanCell(c.remark)))}
 function reviewNotes(list,requests){
  const issues=conflicts(list)
  return issues.length||requests.length?`<details class="panel" style="margin:12px 0;padding:14px"><summary style="cursor:pointer">Import review · ${issues.length} course checks · ${requests.length} position requests</summary>
